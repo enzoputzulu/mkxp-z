@@ -717,6 +717,12 @@ void EventThread::requestTerminate()
 
 void EventThread::requestFullscreenMode(bool mode)
 {
+#ifdef __ANDROID__
+    /* The game always fills the screen on Android: a request to leave
+     * fullscreen (Essentials makes one at each launch) is ignored */
+    if (!mode)
+        return;
+#endif
     if (mode == fullscreen)
         return;
     
@@ -728,6 +734,11 @@ void EventThread::requestFullscreenMode(bool mode)
 
 void EventThread::requestWindowResize(int width, int height)
 {
+#ifdef __ANDROID__
+    /* There is no window to resize, move or center on Android */
+    (void)width; (void)height;
+    return;
+#endif
     shState->rtData().rqWindowAdjust.set();
     SDL_Event event;
     event.type = usrIdStart + REQUEST_WINRESIZE;
@@ -738,6 +749,10 @@ void EventThread::requestWindowResize(int width, int height)
 
 void EventThread::requestWindowReposition(int x, int y)
 {
+#ifdef __ANDROID__
+    (void)x; (void)y;
+    return;
+#endif
     shState->rtData().rqWindowAdjust.set();
     SDL_Event event;
     event.type = usrIdStart + REQUEST_WINREPOSITION;
@@ -748,6 +763,9 @@ void EventThread::requestWindowReposition(int x, int y)
 
 void EventThread::requestWindowCenter()
 {
+#ifdef __ANDROID__
+    return;
+#endif
     shState->rtData().rqWindowAdjust.set();
     SDL_Event event;
     event.type = usrIdStart + REQUEST_WINCENTER;

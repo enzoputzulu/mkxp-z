@@ -40,6 +40,11 @@
 #include <string>
 #include <unistd.h>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#include <pthread.h>
+#endif
+
 #include "binding.h"
 #include "sharedstate.h"
 #include "eventthread.h"
@@ -122,6 +127,10 @@ static void printGLInfo() {
   Debug() << "GL Renderer  :" << renderer;
   Debug() << "GL Version   :" << version;
   Debug() << "GLSL Version :" << glGetStringInt(GL_SHADING_LANGUAGE_VERSION);
+
+  GLint maxTexSize = 0;
+  gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexSize);
+  Debug() << "GL Max Tex.  :" << maxTexSize;
 }
 
 static SDL_GLContext initGL(SDL_Window *win, Config &conf,
@@ -242,7 +251,46 @@ static SDL_Window *initVideo(const Config &conf) {
   return window;
 }
 
+#ifdef __ANDROID__
+/* Android discards what a native program writes to stdout and stderr: the
+ * console lines of the game (puts, p, script errors) and the shader logs would
+ * be lost. Both streams are sent to the system log (tag "mkxp-z") instead. */
+static int androidLogPipe[2] = {-1, -1};
+
+static void *androidLogThread(void *) {
+  std::string line;
+  char buf[1024];
+  ssize_t n;
+  while ((n = read(androidLogPipe[0], buf, sizeof(buf))) > 0) {
+    for (ssize_t i = 0; i < n; i++) {
+      if (buf[i] == '\n') {
+        __android_log_write(ANDROID_LOG_INFO, "mkxp-z", line.c_str());
+        line.clear();
+      } else {
+        line += buf[i];
+      }
+    }
+  }
+  return nullptr;
+}
+
+static void androidRedirectStdio() {
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  setvbuf(stderr, nullptr, _IONBF, 0);
+  if (pipe(androidLogPipe) != 0)
+    return;
+  dup2(androidLogPipe[1], STDOUT_FILENO);
+  dup2(androidLogPipe[1], STDERR_FILENO);
+  pthread_t thread;
+  if (pthread_create(&thread, nullptr, androidLogThread, nullptr) == 0)
+    pthread_detach(thread);
+}
+#endif
+
 int main(int argc, char *argv[]) {
+#ifdef __ANDROID__
+    androidRedirectStdio();
+#endif
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 
@@ -280,6 +328,11 @@ int main(int argc, char *argv[]) {
     conf.read(argc, argv);
     if (conf.windowTitle.empty())
       conf.windowTitle = conf.game.title;
+
+#ifdef __ANDROID__
+    /* The window of an Android app is its screen: ask SDL to hide the system bars */
+    conf.fullscreen = true;
+#endif
 
 #if defined(__WIN32__)
     // Create a debug console in debug mode
@@ -685,6 +738,11 @@ int main(int argc, char *argv[]) {
       SDL_DisplayMode desk;
       int disp = SDL_GetWindowDisplayIndex(win);
       if (SDL_GetDesktopDisplayMode(disp < 0 ? 0 : disp, &desk) == 0 && desk.w > 0 && desk.h > 0) {
+#ifdef __ANDROID__
+        /* The game is played in landscape, whichever way the device is held when it starts */
+        if (desk.w < desk.h)
+          std::swap(desk.w, desk.h);
+#endif
         double fit = std::min((double)desk.w / conf.hiresAutoWidth,
                               (double)desk.h / conf.hiresAutoHeight);
         int factor = (int)std::ceil(fit - 0.01);

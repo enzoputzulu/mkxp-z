@@ -10,6 +10,9 @@
 #if defined(__WIN32__)
 #include <stdlib.h>
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <SDL_system.h>
+#include <jni.h>
 #else
 #include <locale>
 #endif
@@ -25,6 +28,38 @@ std::string systemImpl::getSystemLanguage() {
     LANGID lid = GetUserDefaultLangID();
     LCIDToLocaleName(lid, wbuf, sizeof(wbuf), 0);
     wcstombs(buf, wbuf, sizeof(buf));
+#elif defined(__ANDROID__)
+    /* The C locale of Android is always "C": ask Java, which answers like "fr_FR" */
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    if (env && env->PushLocalFrame(8) == 0) {
+        jclass cls = env->FindClass("java/util/Locale");
+        jmethodID getDefault = cls ? env->GetStaticMethodID(cls, "getDefault", "()Ljava/util/Locale;") : nullptr;
+        jmethodID getLanguage = cls ? env->GetMethodID(cls, "getLanguage", "()Ljava/lang/String;") : nullptr;
+        jmethodID getCountry = cls ? env->GetMethodID(cls, "getCountry", "()Ljava/lang/String;") : nullptr;
+        jobject locale = (getDefault && getLanguage && getCountry) ? env->CallStaticObjectMethod(cls, getDefault) : nullptr;
+        if (locale) {
+            jstring parts[2] = {
+                (jstring)env->CallObjectMethod(locale, getLanguage),
+                (jstring)env->CallObjectMethod(locale, getCountry),
+            };
+            std::string name;
+            for (jstring part : parts) {
+                const char *chars = part ? env->GetStringUTFChars(part, nullptr) : nullptr;
+                if (chars) {
+                    if (chars[0]) {
+                        if (!name.empty())
+                            name += '_';
+                        name += chars;
+                    }
+                    env->ReleaseStringUTFChars(part, chars);
+                }
+            }
+            strncpy(buf, name.c_str(), sizeof(buf) - 1);
+        }
+        if (env->ExceptionCheck())
+            env->ExceptionClear();
+        env->PopLocalFrame(nullptr);
+    }
 #else
     strncpy(buf, std::locale("").name().c_str(), sizeof(buf));
 #endif
@@ -50,10 +85,11 @@ std::string systemImpl::getUserName() {
     // with Ruby instead, should fix getting it from WinAPI at some point
     return std::string("unused");
 #else
-    char ret[30];
+    /* Android has no user name: the answer is empty there */
+    char ret[30]{};
     char *username = getenv("USER");
     if (username)
-        strncpy(ret, username, sizeof(ret));
+        strncpy(ret, username, sizeof(ret) - 1);
     return std::string(ret);
 #endif
     

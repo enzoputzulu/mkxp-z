@@ -1578,6 +1578,16 @@ void Graphics::resizeScreen(int width, int height) {
     
     glState.scissorBox.set(IntRect(0, 0, p->scRes.x, p->scRes.y));
     
+#ifdef __ANDROID__
+    /* The window of an Android app is its screen and is never resized: no
+     * size event will come to fit the new resolution into it */
+    p->recalculateScreenSize(p->threadData->config.fixedAspectRatio);
+    p->updateScreenResoRatio(p->threadData);
+    
+    SDL_Rect screen = {p->scOffset.x, p->scOffset.y, p->scSize.x, p->scSize.y};
+    p->threadData->ethread->notifyGameScreenChange(screen);
+#endif
+    
     shState->eThread().requestWindowResize(width, height);
 }
 

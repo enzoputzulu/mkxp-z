@@ -6,6 +6,9 @@
 //
 
 #include <SDL_filesystem.h>
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#endif
 
 #include "filesystemImpl.h"
 #include "util/exception.h"
@@ -98,8 +101,15 @@ std::string filesystemImpl::normalizePath(const char *path, bool preferred, bool
 }
 
 std::string filesystemImpl::getDefaultGameRoot() {
+#ifdef __ANDROID__
+    /* An Android app has no folder of its own next to its code: the game is in the "game" folder
+     * of the app's private storage, unless the activity names another folder in SRCDIR (see main.cpp) */
+    const char *storage = SDL_AndroidGetInternalStoragePath();
+    return std::string(storage ? storage : ".") + "/game";
+#else
     char *p = SDL_GetBasePath();
     std::string ret(p);
     SDL_free(p);
     return ret;
+#endif
 }
