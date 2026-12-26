@@ -28,6 +28,8 @@ import org.libsdl.app.SDLControllerManager;
 import org.libsdl.app.SDLSurface;
 
 import java.io.File;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Runs the engine in SDL's activity, with the touch controls on top.
@@ -45,6 +47,7 @@ public class GameActivity extends SDLActivity {
     private static final long QUIT_TIMEOUT_MS = 3000;
 
     private String[] arguments = new String[0];
+    private final Map<String, String> environment = new LinkedHashMap<>();
     private File log;
     private TouchControlsView controls;
     private boolean backHeld;
@@ -67,9 +70,9 @@ public class GameActivity extends SDLActivity {
             setEnvironment(GameLog.ENVIRONMENT, log.getPath());
             logUncaughtExceptions(log);
         }
-        String environment = intent.getStringExtra(EXTRA_ENV);
-        if (environment != null) {
-            for (String line : environment.split("[\n;]")) {
+        String extra = intent.getStringExtra(EXTRA_ENV);
+        if (extra != null) {
+            for (String line : extra.split("[\n;]")) {
                 int equals = line.indexOf('=');
                 if (equals > 0) {
                     setEnvironment(line.substring(0, equals).trim(), line.substring(equals + 1));
@@ -91,6 +94,7 @@ public class GameActivity extends SDLActivity {
         if (mBrokenLibraries || mLayout == null) {
             return; // SDL shows the error
         }
+        tellEngineEnvironment();
         controls = new TouchControlsView(this);
         // Unlike the window's flag, SDL never clears this one
         controls.setKeepScreenOn(true);
@@ -106,11 +110,27 @@ public class GameActivity extends SDLActivity {
         });
     }
 
-    private static void setEnvironment(String name, String value) {
+    private void setEnvironment(String name, String value) {
+        environment.put(name, value);
         try {
             Os.setenv(name, value, true);
         } catch (ErrnoException e) {
             Log.e(TAG, "Cannot set " + name, e);
+        }
+    }
+
+    /**
+     * Where the engine's code is translated (an ARM library on an x86 device), it has a C library
+     * of its own, which does not see what Os.setenv sets: the engine's library sets the variables
+     * there, before the engine starts.
+     */
+    private void tellEngineEnvironment() {
+        try {
+            for (Map.Entry<String, String> variable : environment.entrySet()) {
+                nativeSetenv(variable.getKey(), variable.getValue());
+            }
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "Cannot tell the engine its environment", e);
         }
     }
 
