@@ -879,6 +879,8 @@ struct GraphicsPrivate {
     ScreenScene screen;
     RGSSThreadData *threadData;
     SDL_GLContext glCtx;
+    /* The SyncPoint::resumeCount at which glCtx was last made current */
+    int seenResumes = 0;
     
     int frameRate;
     int frameCount;
@@ -1196,8 +1198,16 @@ public:
     }
     
     void checkSyncLock() {
-        if (!threadData->syncPoint.mainSyncLocked())
+        SyncPoint &syncPoint = threadData->syncPoint;
+        
+        if (!syncPoint.mainSyncLocked()) {
+            /* Halted and resumed since the last check, without this
+             * thread having slept in between (a long load, a wait for the
+             * event thread): the window has a new surface all the same */
+            if (syncPoint.resumeCount() != seenResumes)
+                bindContextAgain();
             return;
+        }
         
         /* Releasing the GL context before sleeping and making it
          * current again on wakeup seems to avoid the context loss
@@ -1205,10 +1215,25 @@ public:
         const std::chrono::steady_clock::time_point asleep = std::chrono::steady_clock::now();
         
         SDL_GL_MakeCurrent(threadData->window, 0);
-        threadData->syncPoint.waitMainSync();
+        syncPoint.waitMainSync();
+        bindContextAgain();
         
-        /* The window has a new surface. A context that cannot be made
-         * current on it is lost, and nothing can be drawn anymore */
+        /* The time spent asleep is not game time: System.uptime, and with
+         * it the play time and the timers of a game, stand still */
+        shState->skipRunTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - asleep).count());
+        
+        fpsLimiter.resetFrameAdjust();
+    }
+    
+    /* After a resume, the window has a new surface. A context that cannot
+     * be made current on it is lost, and nothing can be drawn anymore */
+    void bindContextAgain() {
+        seenResumes = threadData->syncPoint.resumeCount();
+        
+        /* SDL does nothing when asked for the context that is already current */
+        SDL_GL_MakeCurrent(threadData->window, 0);
+        
         int tries = 0;
         while (SDL_GL_MakeCurrent(threadData->window, glCtx) != 0) {
             if (++tries == 20) {
@@ -1217,13 +1242,6 @@ public:
             }
             SDL_Delay(100);
         }
-        
-        /* The time spent asleep is not game time: System.uptime, and with
-         * it the play time and the timers of a game, stand still */
-        shState->skipRunTime(std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - asleep).count());
-        
-        fpsLimiter.resetFrameAdjust();
     }
     
     double averageFPS() {

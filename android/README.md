@@ -86,7 +86,7 @@ game waits for text.
 When the app leaves the screen (Home, another app, screen off), the engine stops at its next `Graphics.update`, gives up its GL
 context and sleeps, with the audio device paused. It wakes up with the app. The time spent asleep does not count in `System.uptime`,
 so the play time and the timers of a game stand still. A game that is busy for long without `Graphics.update` (a long load) goes to
-sleep when it gets there.
+sleep when it gets there, or not at all when the app is back on screen before.
 
 ## The log
 

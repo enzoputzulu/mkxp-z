@@ -212,14 +212,20 @@ struct SyncPoint
 	~SyncPoint();
 
 	/* Used by eventFilter to control sleep/wakeup. haltThreads returns
-	 * once the RGSS thread sleeps in waitMainSync, or as soon as
-	 * 'rgssGone' is set (an RGSS thread that has ended never answers) */
+	 * once the RGSS thread sleeps in waitMainSync, as soon as 'rgssGone'
+	 * is set (an RGSS thread that has ended never answers), or after a
+	 * short wait: the RGSS thread then goes to sleep when it gets to
+	 * its next sync point, unless the threads are resumed before */
 	void haltThreads(const AtomicFlag &rgssGone);
 	void resumeThreads();
 
 	/* Used by RGSS thread */
 	bool mainSyncLocked();
 	void waitMainSync();
+
+	/* How many halts have ended. The RGSS thread compares it with the
+	 * count it last saw: a halt may begin and end without it sleeping */
+	int resumeCount();
 
 	/* Used by secondary (audio) threads */
 	void passSecondarySync();
@@ -234,6 +240,8 @@ private:
 
 	/* The RGSS thread is inside waitMainSync (guarded by 'mut') */
 	bool rgssAsleep;
+
+	SDL_atomic_t resumes;
 };
 
 struct RGSSThreadData

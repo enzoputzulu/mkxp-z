@@ -946,11 +946,22 @@ void EventThread::keysSampled()
 }
 #endif
 
+/* How long haltThreads waits for the RGSS thread to go to sleep. It runs
+ * inside SDL's event filter, and SDL holds a lock around the filter: until
+ * it returns, any thread that pushes an event waits for it. The RGSS thread
+ * is one of them (Graphics.resize_screen, a message box): were the wait
+ * unbounded, it would never get to sleep, and neither thread would move
+ * again. SDL itself gives the app half a second before the window loses
+ * its surface. */
+#define HALT_WAIT_MS 300
+
 SyncPoint::SyncPoint()
 : mut(SDL_CreateMutex()),
   cond(SDL_CreateCond()),
   rgssAsleep(false)
-{}
+{
+    SDL_AtomicSet(&resumes, 0);
+}
 
 SyncPoint::~SyncPoint()
 {
@@ -964,13 +975,16 @@ void SyncPoint::haltThreads(const AtomicFlag &rgssGone)
     
     halted.set();
     
-    /* Sleep until the RGSS thread reports that it is asleep. The
+    /* Sleep until the RGSS thread reports that it is asleep, but not
+     * for long (HALT_WAIT_MS): busy without a sync point, or waiting
+     * for this very thread, it goes to sleep when it gets there. The
      * other threads only go to sleep once it is (passSecondarySync):
      * asleep before it, they could keep it from ever getting there.
      * If the threads are resumed and halted again before the RGSS
      * thread has woken up, it is still asleep and stays so */
-    while (!rgssAsleep && !rgssGone)
-        SDL_CondWaitTimeout(cond, mut, 50);
+    const Uint32 start = SDL_GetTicks();
+    while (!rgssAsleep && !rgssGone && SDL_GetTicks() - start < HALT_WAIT_MS)
+        SDL_CondWaitTimeout(cond, mut, 20);
     
     SDL_UnlockMutex(mut);
 }
@@ -978,6 +992,9 @@ void SyncPoint::haltThreads(const AtomicFlag &rgssGone)
 void SyncPoint::resumeThreads()
 {
     SDL_LockMutex(mut);
+    
+    if (halted)
+        SDL_AtomicAdd(&resumes, 1);
     
     halted.clear();
     SDL_CondBroadcast(cond);
@@ -988,6 +1005,11 @@ void SyncPoint::resumeThreads()
 bool SyncPoint::mainSyncLocked()
 {
     return halted;
+}
+
+int SyncPoint::resumeCount()
+{
+    return SDL_AtomicGet(&resumes);
 }
 
 void SyncPoint::waitMainSync()
