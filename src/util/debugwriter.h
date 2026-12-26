@@ -28,6 +28,9 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
+
+/* The system log, and the log file of the app when it asked for one (main.cpp) */
+void mkxpAndroidLog(int priority, const char *tag, const char *text);
 #endif
 
 
@@ -62,7 +65,7 @@ public:
 	~Debug()
 	{
 #ifdef __ANDROID__
-		__android_log_write(ANDROID_LOG_DEBUG, "mkxp", buf.str().c_str());
+		mkxpAndroidLog(ANDROID_LOG_DEBUG, "mkxp", buf.str().c_str());
 #else
 		std::cerr << buf.str() << std::endl;
 #endif

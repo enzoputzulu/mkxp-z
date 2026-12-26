@@ -45,6 +45,7 @@ public class GameActivity extends SDLActivity {
     private static final long QUIT_TIMEOUT_MS = 3000;
 
     private String[] arguments = new String[0];
+    private File log;
     private TouchControlsView controls;
     private boolean backHeld;
 
@@ -61,6 +62,11 @@ public class GameActivity extends SDLActivity {
         }
 
         setEnvironment("SRCDIR", path);
+        log = GameLog.begin(this);
+        if (log != null) {
+            setEnvironment(GameLog.ENVIRONMENT, log.getPath());
+            logUncaughtExceptions(log);
+        }
         String environment = intent.getStringExtra(EXTRA_ENV);
         if (environment != null) {
             for (String line : environment.split("[\n;]")) {
@@ -105,6 +111,34 @@ public class GameActivity extends SDLActivity {
             Os.setenv(name, value, true);
         } catch (ErrnoException e) {
             Log.e(TAG, "Cannot set " + name, e);
+        }
+    }
+
+    /** An error in the app's own code ends the process: the log says which one. */
+    private static void logUncaughtExceptions(final File log) {
+        final Thread.UncaughtExceptionHandler next = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread thread, Throwable error) {
+                GameLog.append(log, "Uncaught exception in thread " + thread.getName() + "\n"
+                        + Log.getStackTraceString(error));
+                if (next != null) {
+                    next.uncaughtException(thread, error);
+                }
+            }
+        });
+    }
+
+    /** SDL only shows why the engine could not be loaded. The log keeps it. */
+    @Override
+    public void loadLibraries() {
+        try {
+            super.loadLibraries();
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            if (log != null) {
+                GameLog.append(log, "The engine could not be loaded\n" + Log.getStackTraceString(e));
+            }
+            throw e;
         }
     }
 

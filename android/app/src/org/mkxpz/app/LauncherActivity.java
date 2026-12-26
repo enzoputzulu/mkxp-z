@@ -1,11 +1,16 @@
 package org.mkxpz.app;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
+import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,11 +28,18 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Locale;
 
-/** Installs the bundled game when needed, then hands over to GameActivity. */
+/**
+ * Installs the bundled game when needed, then hands over to GameActivity.
+ *
+ * It first offers the log of the game when the last run failed, or when the player asks for it
+ * from the app's shortcut (a long press on its icon).
+ */
 public class LauncherActivity extends Activity {
     private static final String TAG = "mkxp-z";
+    private static final String ACTION_LOG = "org.mkxpz.app.LOG";
     private static final int BACKGROUND = 0xff101216;
     private static final int PROGRESS_STEPS = 1000;
     private static final long REFRESH_MS = 50;
@@ -89,12 +101,25 @@ public class LauncherActivity extends Activity {
     private TextView message;
     private ProgressBar bar;
     private TextView percent;
+    private Button send;
     private Button retry;
+
+    /** The player asked for the log. */
+    private boolean logAsked;
+    /** The last run failed, and the player has not been told yet. */
+    private GameLog.Failure failure;
+    /** The screen of the log is up: the player decides what comes next. */
+    private boolean logShown;
+    /** The report in the Downloads folder, written once per screen. */
+    private Uri report;
+    private String reportName;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         french = "fr".equals(Locale.getDefault().getLanguage());
+        logAsked = ACTION_LOG.equals(getIntent().getAction());
+        publishLogShortcut();
 
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -146,6 +171,14 @@ public class LauncherActivity extends Activity {
 
         File game = GameLocator.find(this);
         if (game != null) {
+            if (logShown) {
+                return;
+            }
+            failure = GameLog.pendingFailure(this);
+            if (failure != null || logAsked) {
+                showLog();
+                return;
+            }
             startGame(game);
             return;
         }
@@ -173,6 +206,90 @@ public class LauncherActivity extends Activity {
         finish();
     }
 
+    /** A long press on the app's icon then offers the log, whatever state the game is in. */
+    private void publishLogShortcut() {
+        try {
+            ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
+            if (shortcuts == null) {
+                return;
+            }
+            ShortcutInfo shortcut = new ShortcutInfo.Builder(this, "log")
+                    .setShortLabel(text("Journal du jeu", "Game log"))
+                    .setIcon(Icon.createWithResource(this, getApplicationInfo().icon))
+                    .setIntent(new Intent(ACTION_LOG, null, this, LauncherActivity.class))
+                    .build();
+            shortcuts.setDynamicShortcuts(Collections.singletonList(shortcut));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "No shortcut to the log", e);
+        }
+    }
+
+    private void showLog() {
+        logShown = true;
+        createViews();
+        boolean exists = GameLog.exists(this);
+        String text;
+        if (failure == null) {
+            text = exists
+                    ? text("Le journal dit ce que le jeu a fait à son dernier lancement.",
+                            "The log tells what the game did the last time it ran.")
+                    : text("Aucun journal pour l’instant : le jeu n’a pas encore été lancé.",
+                            "No log yet: the game has not run.");
+        } else {
+            text = (failure.outOfMemory
+                    ? text("Android a arrêté le jeu la dernière fois : la mémoire manquait.",
+                            "Android stopped the game last time: it ran out of memory.")
+                    : text("Le jeu s’est arrêté sur une erreur la dernière fois.",
+                            "The game stopped on an error last time."))
+                    + "\n\n" + text("Son journal dit ce qui s’est passé. Envoyez-le à la personne qui s’occupe du jeu.",
+                            "Its log tells what happened. Send it to the person who looks after the game.");
+        }
+        message.setText(text);
+        bar.setVisibility(View.GONE);
+        percent.setVisibility(View.GONE);
+        send.setVisibility(exists ? View.VISIBLE : View.GONE);
+        retry.setText(text("Lancer le jeu", "Start the game"));
+        retry.setVisibility(View.VISIBLE);
+    }
+
+    private void closeLog() {
+        if (failure != null) {
+            GameLog.markSeen(this, failure);
+        }
+        failure = null;
+        logAsked = false;
+        logShown = false;
+    }
+
+    /** Saves the report where the player finds it again, and offers the apps that can send it. */
+    private void sendLog() {
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        if (report == null) {
+            reportName = GameLog.reportName(this);
+            try {
+                report = GameLog.export(this, reportName);
+            } catch (IOException e) {
+                Log.e(TAG, "Cannot save the log", e);
+            }
+        }
+        intent.putExtra(Intent.EXTRA_SUBJECT, reportName);
+        if (report != null) {
+            intent.putExtra(Intent.EXTRA_STREAM, report);
+            intent.setClipData(ClipData.newRawUri(reportName, report));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            message.setText(text("Journal enregistré dans le dossier Téléchargements :",
+                    "Log saved in the Downloads folder:") + "\n" + reportName);
+        } else {
+            intent.putExtra(Intent.EXTRA_TEXT, GameLog.reportText(this));
+        }
+        try {
+            startActivity(Intent.createChooser(intent, null));
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Cannot send the log", e);
+        }
+    }
+
     private String describe(IOException error) {
         if (error instanceof GameInstaller.NoSpaceException) {
             long megabytes = (((GameInstaller.NoSpaceException) error).missing >> 20) + 1;
@@ -194,6 +311,7 @@ public class LauncherActivity extends Activity {
         percent.setText((int) (progress * 100) + (french ? "\u00a0%" : "%"));
         bar.setVisibility(View.VISIBLE);
         percent.setVisibility(View.VISIBLE);
+        send.setVisibility(View.GONE);
         retry.setVisibility(View.GONE);
     }
 
@@ -202,6 +320,8 @@ public class LauncherActivity extends Activity {
         message.setText(error);
         bar.setVisibility(View.GONE);
         percent.setVisibility(View.GONE);
+        send.setVisibility(View.GONE);
+        retry.setText(text("Réessayer", "Try again"));
         retry.setVisibility(View.VISIBLE);
     }
 
@@ -230,16 +350,39 @@ public class LauncherActivity extends Activity {
         percent = createText(14);
         layout.addView(percent);
 
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+
+        send = new Button(this);
+        send.setText(text("Envoyer le journal", "Send the log"));
+        send.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                sendLog();
+            }
+        });
+        LinearLayout.LayoutParams sendPlace = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sendPlace.setMarginEnd(dp(16));
+        buttons.addView(send, sendPlace);
+
         retry = new Button(this);
-        retry.setText(text("Réessayer", "Try again"));
         retry.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                installation = null;
+                if (logShown) {
+                    closeLog();
+                } else {
+                    installation = null;
+                }
                 update();
             }
         });
-        layout.addView(retry, new LinearLayout.LayoutParams(
+        buttons.addView(retry, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        layout.addView(buttons, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         setContentView(layout);

@@ -88,6 +88,20 @@ context and sleeps, with the audio device paused. It wakes up with the app. The 
 so the play time and the timers of a game stand still. A game that is busy for long without `Graphics.update` (a long load) goes to
 sleep when it gets there.
 
+## The log
+
+The engine's output (the console lines of the game, script errors, Ruby's crash report, the shader logs) goes to Android's system
+log, which a player cannot read. The app also keeps it in two files of its own, one for the last run and one for the run before,
+each starting with the app version, the device, the Android version and the screen.
+
+When the game's process ended on a failure (a crash, or Android stopping it for lack of memory while it was on screen), the app says
+so at its next start and offers to send the log. A long press on the app's icon offers it at any time ("Game log"); this ends a game
+that is running. "Send the log" writes a report in the Downloads folder (`<app name>-log-<date>.txt`: how the last runs ended, then
+the two logs) and opens Android's share sheet with it.
+
+Before Android 11 the app is not told how the process ended, so only the long press offers the log; before Android 10 the report
+is shared as text and not saved. The log files are in the app's private storage, outside its backups, 8 MB each at most.
+
 ## Testing
 
 An APK built with `--debuggable` accepts environment variables (`KEY=VALUE`, separated by `;` or line breaks) and program arguments

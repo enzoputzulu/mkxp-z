@@ -42,7 +42,11 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <atomic>
+#include <fcntl.h>
 #include <pthread.h>
+#include <sys/uio.h>
+#include <time.h>
 #endif
 
 #include "binding.h"
@@ -254,8 +258,41 @@ static SDL_Window *initVideo(const Config &conf) {
 #ifdef __ANDROID__
 /* Android discards what a native program writes to stdout and stderr: the
  * console lines of the game (puts, p, script errors) and the shader logs would
- * be lost. Both streams are sent to the system log (tag "mkxp-z") instead. */
+ * be lost. Both streams are sent to the system log (tag "mkxp-z") instead.
+ *
+ * A player cannot read the system log. When the app names a file in MKXPZ_LOG,
+ * each line of the two streams and of Debug() is also added to it, with the
+ * time since the start, so that the app can hand it over after a failure. */
 static int androidLogPipe[2] = {-1, -1};
+static int androidLogFile = -1;
+static struct timespec androidLogStart;
+/* What the file may still take. A game that prints for hours must not fill the storage. */
+static std::atomic<long> androidLogRoom(8L << 20);
+
+void mkxpAndroidLog(int priority, const char *tag, const char *text) {
+  __android_log_write(priority, tag, text);
+  if (androidLogFile < 0)
+    return;
+  size_t length = strlen(text);
+  long cost = (long)length + 16;
+  long room = androidLogRoom.fetch_sub(cost);
+  if (room <= 0)
+    return;
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  double seconds = (double)(now.tv_sec - androidLogStart.tv_sec) + (double)(now.tv_nsec - androidLogStart.tv_nsec) / 1e9;
+  char stamp[32];
+  int stampLength = snprintf(stamp, sizeof(stamp), "[%9.3f] ", seconds);
+  static const char full[] = "\n(the log is full: the rest is not kept)\n";
+  bool last = room - cost <= 0;
+  /* One call for the whole line: the file is opened for appending, lines of two threads never mix */
+  struct iovec parts[3] = {
+      {stamp, (size_t)stampLength},
+      {const_cast<char *>(text), length},
+      {const_cast<char *>(last ? full : "\n"), last ? sizeof(full) - 1 : 1}};
+  ssize_t written = writev(androidLogFile, parts, 3);
+  (void)written;
+}
 
 static void *androidLogThread(void *) {
   std::string line;
@@ -264,7 +301,7 @@ static void *androidLogThread(void *) {
   while ((n = read(androidLogPipe[0], buf, sizeof(buf))) > 0) {
     for (ssize_t i = 0; i < n; i++) {
       if (buf[i] == '\n') {
-        __android_log_write(ANDROID_LOG_INFO, "mkxp-z", line.c_str());
+        mkxpAndroidLog(ANDROID_LOG_INFO, "mkxp-z", line.c_str());
         line.clear();
       } else {
         line += buf[i];
@@ -275,6 +312,11 @@ static void *androidLogThread(void *) {
 }
 
 static void androidRedirectStdio() {
+  clock_gettime(CLOCK_MONOTONIC, &androidLogStart);
+  const char *file = getenv("MKXPZ_LOG");
+  if (file && *file)
+    androidLogFile = open(file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+
   setvbuf(stdout, nullptr, _IOLBF, 0);
   setvbuf(stderr, nullptr, _IONBF, 0);
   if (pipe(androidLogPipe) != 0)
