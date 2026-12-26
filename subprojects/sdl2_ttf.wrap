@@ -6,4 +6,5 @@ directory = SDL_ttf-release-2.0.18
 method = cmake
 diff_files =
     sdl2_ttf-deps.patch,
+    sdl2_ttf-android.patch,
     end-of-diff-files.patch

@@ -36,6 +36,8 @@ host_triplet_cpu = host_machine.cpu()
 host_triplet_vendor = 'unknown'
 if host_machine.system() in ['windows', 'cygwin']
     host_triplet_os = 'mingw64'
+elif host_machine.system() == 'android'
+    host_triplet_os = host_machine.cpu_family() == 'arm' ? 'linux-androideabi' : 'linux-android'
 else
     host_triplet_os = host_machine.system()
 endif

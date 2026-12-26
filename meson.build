@@ -182,22 +182,39 @@ libmkxp = static_library(
     override_options: {'c_std': c_std, 'cpp_std': cpp_std},
 )
 
-executable(
-    exe_name,
-    sources: [
-        git_hash_file, # Dummy source file just so that Meson doesn't complain about the executable not having any sources
-        windows_resources,
-    ],
-    link_with: libmkxp,
-    include_directories: global_include_dirs,
-    link_args: global_link_args,
-    win_subsystem: 'windows',
-    build_rpath: rpath,
-    install_rpath: rpath,
-    install: true,
-    install_dir: '.',
-    install_tag: meson.project_name(),
-)
+if host_system == 'android'
+    # An Android app has no executable: SDL's Java activity loads this shared library (SDL included) and calls its SDL_main().
+    # See android/README.md.
+    shared_library(
+        'main',
+        sources: [
+            git_hash_file, # Dummy source file just so that Meson doesn't complain about the library not having any sources
+        ],
+        link_whole: libmkxp,
+        include_directories: global_include_dirs,
+        link_args: global_link_args,
+        install: true,
+        install_dir: 'lib' / meson.get_external_property('android_abi', host_machine.cpu()),
+        install_tag: meson.project_name(),
+    )
+else
+    executable(
+        exe_name,
+        sources: [
+            git_hash_file, # Dummy source file just so that Meson doesn't complain about the executable not having any sources
+            windows_resources,
+        ],
+        link_with: libmkxp,
+        include_directories: global_include_dirs,
+        link_args: global_link_args,
+        win_subsystem: 'windows',
+        build_rpath: rpath,
+        install_rpath: rpath,
+        install: true,
+        install_dir: '.',
+        install_tag: meson.project_name(),
+    )
+endif
 
 global_install_tags = [meson.project_name()]
 if host_system == 'darwin'
