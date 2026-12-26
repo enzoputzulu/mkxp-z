@@ -72,6 +72,15 @@ public:
 	};
 
 	static uint8_t keyStates[SDL_NUM_SCANCODES];
+#ifdef __ANDROID__
+	/* A soft keyboard sends the press and the release of a key back to
+	 * back, and a tap on the touch controls can be shorter than a slow
+	 * frame: the release of a key is held back until the RGSS thread has
+	 * seen the key pressed (keysSampled, called by Input::update) */
+	static uint8_t keySeen[SDL_NUM_SCANCODES];
+	static uint8_t keyLateRelease[SDL_NUM_SCANCODES];
+	static void keysSampled();
+#endif
     static ControllerState controllerState;
 	static MouseState mouseState;
 	static TouchState touchState;
@@ -199,8 +208,13 @@ private:
 
 struct SyncPoint
 {
-	/* Used by eventFilter to control sleep/wakeup */
-	void haltThreads();
+	SyncPoint();
+	~SyncPoint();
+
+	/* Used by eventFilter to control sleep/wakeup. haltThreads returns
+	 * once the RGSS thread sleeps in waitMainSync, or as soon as
+	 * 'rgssGone' is set (an RGSS thread that has ended never answers) */
+	void haltThreads(const AtomicFlag &rgssGone);
 	void resumeThreads();
 
 	/* Used by RGSS thread */
@@ -211,23 +225,15 @@ struct SyncPoint
 	void passSecondarySync();
 
 private:
-	struct Util
-	{
-		Util();
-		~Util();
+	SDL_mutex *mut;
+	SDL_cond *cond;
 
-		void lock();
-		void unlock(bool multi);
-		void waitForUnlock();
+	/* The main thread wants the other threads asleep. Written with
+	 * 'mut' held, read without it by mainSyncLocked */
+	AtomicFlag halted;
 
-		AtomicFlag locked;
-		SDL_mutex *mut;
-		SDL_cond *cond;
-	};
-
-	Util mainSync;
-	Util reply;
-	Util secondSync;
+	/* The RGSS thread is inside waitMainSync (guarded by 'mut') */
+	bool rgssAsleep;
 };
 
 struct RGSSThreadData

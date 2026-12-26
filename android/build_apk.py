@@ -35,7 +35,8 @@ ELF_MACHINES = {'arm64-v8a': 183, 'x86_64': 62, 'armeabi-v7a': 40, 'x86': 3}
 DEFAULT_EXCLUDES = ['*.exe', '*.dll', '*.bat', 'desktop.ini', 'Thumbs.db', '.DS_Store', '.git*']
 
 # The parts of Android and its tools that read zip files are not all ready for the zip64 format
-ZIP_MAX_SIZE = 2 ** 32 - 1
+# Past 2 GiB, Python's zipfile writes zip64 fields, which StoredZip.java does not read
+ZIP_MAX_SIZE = 2 ** 31 - 1
 ZIP_MAX_ENTRIES = 0xfffe
 
 COPY_SIZE = 1 << 20
@@ -256,7 +257,7 @@ def pack_game(args, work):
     size = sum(entry[1] for entry in entries)
     say('game: %d files, %.1f MB' % (sum(1 for entry in entries if entry[2]), size / 1e6))
     if size > ZIP_MAX_SIZE * 0.95:
-        fail('the game is too large for an APK (4 GB)')
+        fail('the game is too large for an APK (2 GB)')
 
     digest = hashlib.sha256()
     game_zip = os.path.join(work, 'game.zip')
@@ -335,7 +336,10 @@ def parse_arguments():
     parser.add_argument('--debuggable', action='store_true',
                         help='allow a debugger, adb run-as, and the "env" and "args" extras')
     parser.add_argument('--strip', action='store_true', help='remove the symbols of the libraries (on a copy)')
-    parser.add_argument('--keystore', metavar='FILE', help='signing key (default: ~/.android/debug.keystore)')
+    parser.add_argument('--keystore', metavar='FILE',
+                        help='signing key; needed with a game, whose saves are lost if the key changes')
+    parser.add_argument('--allow-debug-key', action='store_true',
+                        help='sign an APK that has a game with ~/.android/debug.keystore, as an APK without a game is')
     parser.add_argument('--ks-pass', metavar='pass:X|env:X|file:X', help='password of the keystore')
     parser.add_argument('--key-alias')
     parser.add_argument('--sdk', metavar='DIR', help='Android SDK (default: $ANDROID_HOME)')
@@ -358,6 +362,9 @@ def parse_arguments():
         parser.error('--keystore needs --ks-pass')
     if not args.keystore and (args.ks_pass or args.key_alias):
         parser.error('--ks-pass and --key-alias need --keystore')
+    if (args.game or args.game_zip) and not args.keystore and not args.allow_debug_key:
+        parser.error('an APK with a game needs --keystore: Android only updates an app with an APK signed by the '
+                     'same key, and uninstalling it deletes the saves (--allow-debug-key for a throwaway build)')
     if not args.sdl_java:
         found = sorted(glob.glob(os.path.join(REPOSITORY, 'subprojects', 'SDL2-*', 'android-project', 'app', 'src', 'main', 'java')))
         if len(found) != 1:
@@ -393,7 +400,7 @@ def main():
         for path in assets.values():
             os.remove(path)
         if os.path.getsize(apk) > ZIP_MAX_SIZE:
-            fail('the APK is larger than 4 GB')
+            fail('the APK is larger than 2 GB')
 
         say('zipalign and apksigner')
         aligned = os.path.join(work, 'aligned.apk')
@@ -410,6 +417,10 @@ def main():
                                                  '--out', signed, aligned])
         os.replace(signed, output)
     say('%s: %.1f MB' % (output, os.path.getsize(output) / 1e6))
+    # Two builds that must update each other show the same digest here
+    for line in run([tools.apksigner, 'verify', '--print-certs', output]).splitlines():
+        if 'certificate SHA-256 digest' in line:
+            say('signed by ' + line.split(':', 1)[1].strip())
 
 
 if __name__ == '__main__':

@@ -12,6 +12,9 @@
         extractNativeLibs: SDL opens libmain.so by its path, so it must be a real file.
         enableOnBackInvokedCallback: GameActivity turns the Back gesture into a key, which needs the classic key event.
         backup rules: the saves are backed up, the installed copy of the game is not.
+        hasFragileUserData: the uninstall dialog offers to keep the saves.
+        allowNativeHeapPointerTagging: Ruby and the engine have only run with plain pointers; Android would otherwise
+        put a tag in the top byte of every heap pointer on ARM64.
     -->
     <application
         android:label="${LABEL}"
@@ -22,6 +25,8 @@
         android:enableOnBackInvokedCallback="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:hasFragileUserData="true"
+        android:allowNativeHeapPointerTagging="false"
         android:isGame="true"
         android:appCategory="game"
         android:hasCode="true">

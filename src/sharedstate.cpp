@@ -375,6 +375,12 @@ double SharedState::runTime() {
     return std::chrono::duration_cast<std::chrono::microseconds>(now - p->startupTime).count() / 1000.0 / 1000.0;
 }
 
+void SharedState::skipRunTime(double seconds) {
+    if (!p || seconds <= 0) return;
+    p->startupTime += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(seconds));
+}
+
 unsigned int SharedState::genTimeStamp()
 {
 	return p->stampCounter++;

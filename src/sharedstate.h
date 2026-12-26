@@ -87,6 +87,8 @@ struct SharedState
     
     // Returns time since SharedState was constructed in microseconds
     double runTime();
+    /* Takes a stretch of time out of runTime (the app slept in the background) */
+    void skipRunTime(double seconds);
 
 	/* Returns global quad IBO, and ensures it has indices
 	 * for at least minSize quads */

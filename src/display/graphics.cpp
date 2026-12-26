@@ -59,6 +59,8 @@
 #include <theoraplay.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <errno.h>
 #include <functional>
 #include <sys/time.h>
@@ -1200,9 +1202,26 @@ public:
         /* Releasing the GL context before sleeping and making it
          * current again on wakeup seems to avoid the context loss
          * when the app moves into the background on Android */
+        const std::chrono::steady_clock::time_point asleep = std::chrono::steady_clock::now();
+        
         SDL_GL_MakeCurrent(threadData->window, 0);
         threadData->syncPoint.waitMainSync();
-        SDL_GL_MakeCurrent(threadData->window, glCtx);
+        
+        /* The window has a new surface. A context that cannot be made
+         * current on it is lost, and nothing can be drawn anymore */
+        int tries = 0;
+        while (SDL_GL_MakeCurrent(threadData->window, glCtx) != 0) {
+            if (++tries == 20) {
+                Debug() << "The GL context was lost in the background:" << SDL_GetError();
+                std::_Exit(1);
+            }
+            SDL_Delay(100);
+        }
+        
+        /* The time spent asleep is not game time: System.uptime, and with
+         * it the play time and the timers of a game, stand still */
+        shState->skipRunTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - asleep).count());
         
         fpsLimiter.resetFrameAdjust();
     }
@@ -1581,6 +1600,9 @@ void Graphics::resizeScreen(int width, int height) {
 #ifdef __ANDROID__
     /* The window of an Android app is its screen and is never resized: no
      * size event will come to fit the new resolution into it */
+    if (p->integerScaleActive && p->findHighestIntegerScale())
+        p->rebuildIntegerScaleBuffer();
+    
     p->recalculateScreenSize(p->threadData->config.fixedAspectRatio);
     p->updateScreenResoRatio(p->threadData);
     
@@ -1823,9 +1845,23 @@ void Graphics::repaintWait(const AtomicFlag &exitCond, bool checkReset) {
         if (checkReset)
             shState->checkReset();
         
+        /* The app can be sent to the background while we wait: without
+         * this, the main thread would wait for us forever */
+        p->checkSyncLock();
+        
         FBO::clear();
         p->metaBlitBufferFlippedScaled(scaleIsSpecial);
+#ifdef __ANDROID__
+        /* Without a surface (the app is in the background and the main
+         * thread is busy, with a message box for instance), the swap
+         * fails at once and no longer paces this loop */
+        const Uint32 swapStart = SDL_GetTicks();
         SDL_GL_SwapWindow(p->threadData->window);
+        if (SDL_GetTicks() - swapStart < 2)
+            SDL_Delay(10);
+#else
+        SDL_GL_SwapWindow(p->threadData->window);
+#endif
         p->fpsLimiter.delay();
         
         p->threadData->ethread->notifyFrame();

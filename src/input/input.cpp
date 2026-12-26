@@ -1220,6 +1220,11 @@ void Input::update()
     p->updateRaw();
     p->updateControllerRaw();
     
+#ifdef __ANDROID__
+    /* Every key that is down has now been seen pressed */
+    EventThread::keysSampled();
+#endif
+    
     // Record mouse positions
     p->mousePos[0] = shState->eThread().mouseState.x;
     p->mousePos[1] = shState->eThread().mouseState.y;

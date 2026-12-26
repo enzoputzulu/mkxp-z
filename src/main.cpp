@@ -332,6 +332,8 @@ int main(int argc, char *argv[]) {
 #ifdef __ANDROID__
     /* The window of an Android app is its screen: ask SDL to hide the system bars */
     conf.fullscreen = true;
+    /* The key bindings menu (F1) is a second window, and an Android app has one */
+    conf.enableSettings = false;
 #endif
 
 #if defined(__WIN32__)

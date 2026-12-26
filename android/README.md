@@ -23,15 +23,25 @@ ninja -C build-arm64
 
 python3 android/build_apk.py --lib arm64-v8a=build-arm64/libmain.so --strip \
     --game /path/to/game --app-id org.example.mygame --label "My game" \
+    --keystore mygame.keystore --ks-pass file:mygame.keystore.pass \
     --version-name 1.0 --version-code 1 --out mygame.apk
 ```
 
 `python3 android/build_apk.py --help` lists every option. `--lib` can be repeated for several ABIs. Without `--game` or
 `--game-zip`, the APK is a bare player.
 
-**Keep the signing key.** Without `--keystore`, the APK is signed with `~/.android/debug.keystore`, created if needed. Android
-only updates an app with an APK signed by the same key; with another key the app must be uninstalled first, which deletes the saves.
-`--ks-pass` also accepts `env:NAME` and `file:PATH`, which keep the password out of the command line.
+**Keep the signing key.** Android only updates an app with an APK signed by the same key; with another key the app must be
+uninstalled first, which deletes the saves (the uninstall dialog offers to keep them, and Android's backup has them if the player
+turned it on). So an APK with a game needs `--keystore`. Make the key once and keep it somewhere that outlives the build machine:
+
+```sh
+keytool -genkeypair -keystore mygame.keystore -storetype PKCS12 -alias mygame -keyalg RSA -keysize 4096 -validity 20000 \
+    -dname "CN=My game" -storepass:file mygame.keystore.pass
+```
+
+`--ks-pass` accepts `pass:X`, `env:NAME` and `file:PATH`; the last two keep the password out of the command line. The script ends
+with the SHA-256 digest of the certificate: two builds that must update each other show the same one. Without a game, or with
+`--allow-debug-key`, the APK is signed with `~/.android/debug.keystore`, created if needed.
 
 ## Which game is played
 
@@ -61,9 +71,22 @@ The touch controls press keys of the engine's default keyboard bindings:
 | L | A | X | Page up |
 | R | S | Y | Page down |
 
-They disappear when a keyboard or a gamepad is used, and come back at the next touch. If the player changes the keyboard bindings
-(F1), the touch controls follow the keys and not the buttons. In RGSS2 and RGSS3 games the C key is not bound by default, so A does
-nothing until it is.
+They disappear when a keyboard or a gamepad is used, and come back at the next touch. The touch controls press keys, not buttons:
+with other keyboard bindings they follow the keys. The key bindings menu (F1) is a second window and does not exist on Android. In
+RGSS2 and RGSS3 games the C key is not bound by default, so A does nothing until it is.
+
+A key is seen pressed by one `Input.update` at least, however short the press: a tap is never lost in a slow frame, and the Enter and
+Backspace of a soft keyboard, which are pressed and released at once, reach the game.
+
+`Input.text_input = true` shows the soft keyboard. Android's Back closes it; a touch on the screen brings it back as long as the
+game waits for text.
+
+## In the background
+
+When the app leaves the screen (Home, another app, screen off), the engine stops at its next `Graphics.update`, gives up its GL
+context and sleeps, with the audio device paused. It wakes up with the app. The time spent asleep does not count in `System.uptime`,
+so the play time and the timers of a game stand still. A game that is busy for long without `Graphics.update` (a long load) goes to
+sleep when it gets there.
 
 ## Testing
 
@@ -79,5 +102,6 @@ adb logcat -s mkxp-z SDL
 
 - SDL is built without hidapi, haptics, sensors, audio and locale support. `app/src/org/libsdl/app/HIDDeviceManager.java` stands in for
   SDL's class of the same name. Gamepads work through Android's own input events; those that Android itself does not support do not.
-- The game and the APK must each stay under 4 GB.
+- The game and the APK must each stay under 2 GB.
+- No audio focus: the game's sound plays over another app's, and goes on from the speaker when headphones are unplugged.
 - The engine runs in its own process (`:game`), which is killed when the game ends: Ruby can only start once per process.
