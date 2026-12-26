@@ -95,12 +95,13 @@ log, which a player cannot read. The app also keeps it in two files of its own, 
 each starting with the app version, the device, the Android version and the screen.
 
 When the game's process ended on a failure (a crash, or Android stopping it for lack of memory while it was on screen), the app says
-so at its next start and offers to send the log. A long press on the app's icon offers it at any time ("Game log"); this ends a game
-that is running. "Send the log" writes a report in the Downloads folder (`<app name>-log-<date>.txt`: how the last runs ended, then
-the two logs) and opens Android's share sheet with it.
+so at its next start and offers to send the log. A long press on the app's icon offers it at any time ("Game log"), over a game
+that is running too: "Start the game" then goes back to it. "Send the log" writes a report in the Downloads folder
+(`<app name>-log-<date>.txt`: the device, how the last runs ended, then the two logs) and opens Android's share sheet with it.
 
 Before Android 11 the app is not told how the process ended, so only the long press offers the log; before Android 10 the report
-is shared as text and not saved. The log files are in the app's private storage, outside its backups, 8 MB each at most.
+is shared as text and not saved. The log files are in the app's private storage, outside its backups, 8 MB each at most: a log
+that gets full starts again, so it always ends with what the game printed last.
 
 ## Testing
 

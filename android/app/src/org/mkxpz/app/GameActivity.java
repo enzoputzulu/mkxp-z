@@ -120,10 +120,13 @@ public class GameActivity extends SDLActivity {
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override
             public void uncaughtException(Thread thread, Throwable error) {
-                GameLog.append(log, "Uncaught exception in thread " + thread.getName() + "\n"
-                        + Log.getStackTraceString(error));
-                if (next != null) {
-                    next.uncaughtException(thread, error);
+                try {
+                    GameLog.append(log, "Uncaught exception in thread " + thread.getName() + "\n"
+                            + Log.getStackTraceString(error));
+                } finally {
+                    if (next != null) {
+                        next.uncaughtException(thread, error);
+                    }
                 }
             }
         });

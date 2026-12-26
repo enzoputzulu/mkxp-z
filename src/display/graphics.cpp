@@ -1201,12 +1201,17 @@ public:
         SyncPoint &syncPoint = threadData->syncPoint;
         
         if (!syncPoint.mainSyncLocked()) {
+            if (syncPoint.resumeCount() == seenResumes)
+                return;
+            
             /* Halted and resumed since the last check, without this
              * thread having slept in between (a long load, a wait for the
              * event thread): the window has a new surface all the same */
-            if (syncPoint.resumeCount() != seenResumes)
-                bindContextAgain();
-            return;
+            bindContextAgain();
+            
+            /* Unless it has been halted again in the meantime */
+            if (!syncPoint.mainSyncLocked())
+                return;
         }
         
         /* Releasing the GL context before sleeping and making it

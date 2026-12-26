@@ -94,7 +94,8 @@ final class GameLog {
             } finally {
                 out.close();
             }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // The game starts all the same
             Log.e(TAG, "Cannot start the log", e);
             return null;
         }
@@ -199,6 +200,9 @@ final class GameLog {
             case ApplicationExitInfo.REASON_ANR:
             case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
                 return true;
+            case ApplicationExitInfo.REASON_EXIT_SELF:
+                // The engine gives up with a status when it cannot go on (a lost GL context)
+                return exit.getStatus() != 0;
             case ApplicationExitInfo.REASON_LOW_MEMORY:
             case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE:
                 // Android also reclaims a game left in the background, which is no failure
@@ -283,9 +287,12 @@ final class GameLog {
         return text.substring(0, TEXT_LIMIT / 4) + "\n[...]\n" + text.substring(text.length() - TEXT_LIMIT * 3 / 4);
     }
 
-    /** How the last runs ended, then the log of the last run, then the log of the run before. */
+    /**
+     * The device and the app as they are now (a log that got full has lost its own first lines), how
+     * the last runs ended, then the log of the last run, then the log of the run before.
+     */
     private static void writeReport(Context context, OutputStream out) throws IOException {
-        StringBuilder text = new StringBuilder();
+        StringBuilder text = new StringBuilder(header(context));
         if (Build.VERSION.SDK_INT >= 30) {
             SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             for (ApplicationExitInfo exit : exits(context)) {

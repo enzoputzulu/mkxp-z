@@ -42,7 +42,6 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
-#include <atomic>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/uio.h>
@@ -266,32 +265,39 @@ static SDL_Window *initVideo(const Config &conf) {
 static int androidLogPipe[2] = {-1, -1};
 static int androidLogFile = -1;
 static struct timespec androidLogStart;
-/* What the file may still take. A game that prints for hours must not fill the storage. */
-static std::atomic<long> androidLogRoom(8L << 20);
+/* A game that prints for hours must not fill the storage. A full file starts
+ * again: what a game printed last is what tells why it failed. */
+static const long androidLogSize = 8L << 20;
+static long androidLogRoom = androidLogSize;
+static pthread_mutex_t androidLogLock = PTHREAD_MUTEX_INITIALIZER;
 
 void mkxpAndroidLog(int priority, const char *tag, const char *text) {
   __android_log_write(priority, tag, text);
   if (androidLogFile < 0)
-    return;
-  size_t length = strlen(text);
-  long cost = (long)length + 16;
-  long room = androidLogRoom.fetch_sub(cost);
-  if (room <= 0)
     return;
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   double seconds = (double)(now.tv_sec - androidLogStart.tv_sec) + (double)(now.tv_nsec - androidLogStart.tv_nsec) / 1e9;
   char stamp[32];
   int stampLength = snprintf(stamp, sizeof(stamp), "[%9.3f] ", seconds);
-  static const char full[] = "\n(the log is full: the rest is not kept)\n";
-  bool last = room - cost <= 0;
-  /* One call for the whole line: the file is opened for appending, lines of two threads never mix */
+  size_t length = strlen(text);
+  long cost = (long)length + stampLength + 1;
+
+  /* Lines come from two threads at least: the reader of stdout and stderr, and whoever calls Debug() */
+  pthread_mutex_lock(&androidLogLock);
+  if (cost > androidLogRoom) {
+    static const char again[] = "(the log was full: it starts again here)\n";
+    if (ftruncate(androidLogFile, 0) == 0 && write(androidLogFile, again, sizeof(again) - 1) > 0)
+      androidLogRoom = androidLogSize;
+  }
+  androidLogRoom -= cost;
   struct iovec parts[3] = {
       {stamp, (size_t)stampLength},
       {const_cast<char *>(text), length},
-      {const_cast<char *>(last ? full : "\n"), last ? sizeof(full) - 1 : 1}};
+      {const_cast<char *>("\n"), 1}};
   ssize_t written = writev(androidLogFile, parts, 3);
   (void)written;
+  pthread_mutex_unlock(&androidLogLock);
 }
 
 static void *androidLogThread(void *) {

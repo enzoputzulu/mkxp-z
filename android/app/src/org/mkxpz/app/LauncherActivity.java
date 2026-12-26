@@ -118,7 +118,9 @@ public class LauncherActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         french = "fr".equals(Locale.getDefault().getLanguage());
-        logAsked = ACTION_LOG.equals(getIntent().getAction());
+        // Brought back from the list of recent apps, a task that the shortcut started carries its action again
+        logAsked = ACTION_LOG.equals(getIntent().getAction())
+                && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
         publishLogShortcut();
 
         Window window = getWindow();
