@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Up to Android 11 -->
+<full-backup-content>
+    <exclude domain="file" path="game" />
+    <exclude domain="file" path="game.tmp" />
+    <exclude domain="file" path="game.version" />
+    <exclude domain="external" path="." />
+</full-backup-content>
