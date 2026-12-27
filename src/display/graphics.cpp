@@ -32,6 +32,7 @@
 #include "etc-internal.h"
 #include "eventthread.h"
 #include "filesystem.h"
+#include "frame-wait.h"
 #include "gl-fun.h"
 #include "gl-util.h"
 #include "glstate.h"
@@ -736,9 +737,6 @@ private:
     bool brightEffect;
 };
 
-/* Nanoseconds per second */
-#define NS_PER_S 1000000000
-
 struct FPSLimiter {
     uint64_t lastTickCount;
     
@@ -747,12 +745,6 @@ struct FPSLimiter {
     
     /* Ticks per second */
     const uint64_t tickFreq;
-    
-    /* Ticks per milisecond */
-    const uint64_t tickFreqMS;
-    
-    /* Ticks per nanosecond */
-    const double tickFreqNS;
     
     bool disabled;
     
@@ -769,8 +761,7 @@ struct FPSLimiter {
     
     FPSLimiter(uint16_t desiredFPS)
     : lastTickCount(SDL_GetPerformanceCounter()),
-    tickFreq(SDL_GetPerformanceFrequency()), tickFreqMS(tickFreq / 1000),
-    tickFreqNS((double)tickFreq / NS_PER_S), disabled(false) {
+    tickFreq(SDL_GetPerformanceFrequency()), disabled(false) {
         setDesiredFPS(desiredFPS);
         
         adj.last = SDL_GetPerformanceCounter();
@@ -794,7 +785,7 @@ struct FPSLimiter {
         if (toDelay < 0)
             toDelay = 0;
         
-        delayTicks(toDelay);
+        waitForCounter(SDL_GetPerformanceCounter() + toDelay);
         
         uint64_t now = lastTickCount = SDL_GetPerformanceCounter();
         int64_t diff = now - adj.last;
@@ -821,31 +812,6 @@ struct FPSLimiter {
             return false;
         
         return adj.idealDiff > tpf;
-    }
-    
-private:
-    void delayTicks(uint64_t ticks) {
-#if defined(HAVE_NANOSLEEP)
-        struct timespec req;
-        uint64_t nsec = ticks / tickFreqNS;
-        req.tv_sec = nsec / NS_PER_S;
-        req.tv_nsec = nsec % NS_PER_S;
-        errno = 0;
-        
-        while (nanosleep(&req, &req) == -1) {
-            int err = errno;
-            errno = 0;
-            
-            if (err == EINTR)
-                continue;
-            
-            Debug() << "nanosleep failed. errno:" << err;
-            SDL_Delay(ticks / tickFreqMS);
-            break;
-        }
-#else
-        SDL_Delay(ticks / tickFreqMS);
-#endif
     }
 };
 
