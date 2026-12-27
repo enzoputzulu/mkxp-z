@@ -214,6 +214,16 @@
     // "syncToRefreshrate": false,
 
 
+    // With "syncToRefreshrate": the frame rate, as a number
+    // of times the screen's refresh rate (1 to 8). Above 1,
+    // vsync is turned off and the engine holds this rate
+    // itself: inputs show a little sooner, for more work on
+    // the graphics card. Always 1 on Android.
+    // (default: 1)
+    //
+    // "refreshrateMultiplier": 1,
+
+
     // A list of fonts to render without alpha blending.
     // (default: none)
     //

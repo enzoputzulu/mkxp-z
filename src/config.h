@@ -72,6 +72,10 @@ struct Config {
     int fixedFramerate;
     bool frameSkip;
     bool syncToRefreshrate;
+    /* With syncToRefreshrate: above 1, the engine's own limiter holds the
+     * game at this many times the refresh rate of the screen, and vsync,
+     * which cannot go above one time, is off */
+    int refreshrateMultiplier;
     
     std::vector<std::string> solidFonts;
     

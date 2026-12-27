@@ -1246,8 +1246,11 @@ public:
 Graphics::Graphics(RGSSThreadData *data) {
     p = new GraphicsPrivate(data);
     if (data->config.syncToRefreshrate) {
-        p->frameRate = data->refreshRate;
-        p->fpsLimiter.disabled = true;
+        p->frameRate = data->refreshRate * data->config.refreshrateMultiplier;
+        if (data->config.refreshrateMultiplier > 1)
+            p->fpsLimiter.setDesiredFPS(p->frameRate);
+        else
+            p->fpsLimiter.disabled = true;
     } else if (data->config.fixedFramerate > 0) {
         p->fpsLimiter.setDesiredFPS(data->config.fixedFramerate);
     } else if (data->config.fixedFramerate < 0) {

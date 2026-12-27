@@ -675,10 +675,27 @@ int main(int argc, char *argv[]) {
 
     SDL_DisplayMode mode;
     SDL_GetDisplayMode(0, 0, &mode);
+    {
+      /* The first mode in the list is the fastest one the screen has, not
+       * always the one in use, and the game may be on another screen */
+      SDL_DisplayMode current;
+      int disp = SDL_GetWindowDisplayIndex(win);
+      if (SDL_GetCurrentDisplayMode(disp < 0 ? 0 : disp, &current) == 0 && current.refresh_rate > 0)
+        mode.refresh_rate = current.refresh_rate;
+    }
 
     /* Can't sync to display refresh rate if its value is unknown */
     if (!mode.refresh_rate)
       conf.syncToRefreshrate = false;
+
+#ifdef __ANDROID__
+    /* More frames than the screen shows would only drain the battery */
+    conf.refreshrateMultiplier = 1;
+#endif
+    if (!conf.syncToRefreshrate)
+      conf.refreshrateMultiplier = 1;
+    if (conf.syncToRefreshrate)
+      Debug() << "Frame rate:" << conf.refreshrateMultiplier << "x the screen's" << mode.refresh_rate << "Hz";
 
     /* High-res mode: scaling factors chosen from the screen the window is on */
     if (conf.enableHires && conf.hiresAutoWidth > 0 && conf.hiresAutoHeight > 0) {
@@ -820,8 +837,9 @@ static SDL_GLContext initGL(SDL_Window *win, Config &conf,
 
   printGLInfo();
 
-  bool vsync = conf.vsync || conf.syncToRefreshrate;
-  SDL_GL_SetSwapInterval(vsync ? 1 : 0);
+  bool vsync = (conf.vsync || conf.syncToRefreshrate) && conf.refreshrateMultiplier <= 1;
+  if (SDL_GL_SetSwapInterval(vsync ? 1 : 0) != 0)
+    Debug() << "Could not turn vsync" << (vsync ? "on:" : "off:") << SDL_GetError();
 
   // GLDebugLogger dLogger;
   return glCtx;

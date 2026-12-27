@@ -157,6 +157,7 @@ void Config::read(int argc, char *argv[]) {
         {"fixedFramerate", 0},
         {"frameSkip", false},
         {"syncToRefreshrate", false},
+        {"refreshrateMultiplier", 1},
         {"solidFonts", json::array({})},
         {"renderer", 0},
         {"subImageFix", false},
@@ -299,6 +300,8 @@ try { exp } catch (...) {}
     SET_OPT(fixedFramerate, integer);
     SET_OPT(frameSkip, boolean);
     SET_OPT(syncToRefreshrate, boolean);
+    SET_OPT(refreshrateMultiplier, integer);
+    refreshrateMultiplier = clamp(refreshrateMultiplier, 1, 8);
     fillStringVec(opts["solidFonts"], solidFonts);
     for (std::string & solidFont : solidFonts)
         std::transform(solidFont.begin(), solidFont.end(), solidFont.begin(),
