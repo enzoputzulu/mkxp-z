@@ -1031,6 +1031,17 @@ if not subproject('theoraplay', default_options: theoraplay_options).get_variabl
 endif
 global_dependencies += theoraplay
 
+# AV1 decoder of the Video class: always built with the engine, 8-bit only
+dav1d_options = meson_base_options + {
+    'bitdepths': ['8'],
+    'enable_tools': false,
+    'enable_tests': false,
+    'xxhash_muxer': 'disabled',
+    'b_lto': false,
+    'b_ndebug': 'true',
+}
+global_dependencies += subproject('dav1d', default_options: dav1d_options).get_variable('dav1d_dep')
+
 sdl2_image = dependency('sdl2_image', allow_fallback: false, required: get_option('sdl_image_system').disable_auto_if(default_system_disabled).enable_auto_if(default_system_enabled))
 if not sdl2_image.found()
     sdl2_image_internal_cflags = []
@@ -1273,6 +1284,7 @@ main_source = files(
     'display/gl/glstate.cpp',
     'display/gl/scene.cpp',
     'display/gl/shader.cpp',
+    'display/video.cpp',
     'display/gl/texpool.cpp',
     'display/gl/tileatlas.cpp',
     'display/gl/tileatlasvx.cpp',

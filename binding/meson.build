@@ -19,6 +19,7 @@ binding_source = [files(
     'sprite-binding.cpp',
     'viewport-binding.cpp',
     'shader-binding.cpp',
+    'video-binding.cpp',
     'plane-binding.cpp',
     'window-binding.cpp',
     'tilemap-binding.cpp',

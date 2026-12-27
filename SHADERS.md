@@ -63,3 +63,28 @@ Compile errors raise an `MKXPError` with the GLSL log.
 
 The Windows build comes from `.github/workflows/autobuild.yml` (Windows job only),
 on every push to `and-shaders` or by hand.
+
+## Video
+
+Animation frames with transparency, decoded in a thread and read in any order.
+The file is AV1 (IVF container, 8 bits, BT.709 full range), read by dav1d,
+which is built with the engine (`subprojects/dav1d.wrap`).
+
+```ruby
+v = Video.new("Graphics/gengar.ivf", [
+      [0, 0, 0, 480, 600, 480],               # colours at (0, 0), opacity at (0, 480), 600 x 480
+      [Color.new(28, 30, 46), 0, 960, 80, 40] # one colour, opacity at (0, 960), 80 x 40
+    ])
+v.width; v.height; v.length   # size of the picture, number of frames
+v.prepare([12, 13, 14])       # decode these next, in this order (32 at most)
+v.ready?(12)
+v.draw(bitmap, 12, 0, 0, 0)   # part 0 of frame 12 at (0, 0): replaces the pixels, waits if needed
+v.dispose; v.disposed?
+Video::API                    # => 1
+```
+
+Colours are multiplied by the opacity in the file; an opacity under 3 is
+drawn as empty, over 251 as opaque. The compressed file stays in memory, with
+the frames asked for and three more. A frame is decoded from the key frame
+before it: put one where a jump lands. With high-res mode, draw into
+`bitmap.hires`.

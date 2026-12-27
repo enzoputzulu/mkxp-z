@@ -172,6 +172,9 @@ public:
     
     bool getRaw(void *output, int output_size);
     void replaceRaw(void *pixel_data, int size);
+    /* RGBA pixels, row after row, for a rectangle inside the bitmap; the
+     * high-res twin, if any, is not touched */
+    void replaceRegion(const IntRect &rect, const void *pixels);
     void saveToFile(const char *filename);
 
 	void hueChange(int hue);

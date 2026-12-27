@@ -1,0 +1,6 @@
+[wrap-file]
+source_url = https://downloads.videolan.org/pub/videolan/dav1d/1.6.0/dav1d-1.6.0.tar.xz
+source_fallback_url = https://get.videolan.org/dav1d/1.6.0/dav1d-1.6.0.tar.xz
+source_filename = dav1d-1.6.0.tar.xz
+source_hash = bf6e056c1260cd0de03bacc41a49c738809750c7c3544ec2629070dc512562b7
+directory = dav1d-1.6.0

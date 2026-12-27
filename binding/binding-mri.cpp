@@ -88,6 +88,7 @@ void bitmapBindingInit();
 void spriteBindingInit();
 void viewportBindingInit();
 void shaderBindingInit();
+void videoBindingInit();
 void planeBindingInit();
 void windowBindingInit();
 void tilemapBindingInit();
@@ -170,6 +171,7 @@ static void mriBindingInit() {
     spriteBindingInit();
     viewportBindingInit();
     shaderBindingInit();
+    videoBindingInit();
     planeBindingInit();
     
     if (rgssVer == 1) {

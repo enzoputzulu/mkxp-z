@@ -2777,6 +2777,30 @@ void Bitmap::replaceRaw(void *pixel_data, int size)
     p->onModified();
 }
 
+void Bitmap::replaceRegion(const IntRect &rect, const void *pixels)
+{
+    guardDisposed();
+    GUARD_ANIMATED;
+
+    if (p->megaSurface)
+    {
+        if (p->megaSurface->format->BitsPerPixel != 32)
+            return;
+
+        for (int y = 0; y < rect.h; ++y)
+            memcpy((uint8_t *) p->megaSurface->pixels + (rect.y + y) * p->megaSurface->pitch + rect.x * 4,
+                   (const uint8_t *) pixels + y * rect.w * 4, rect.w * 4);
+    }
+    else
+    {
+        TEX::bind(getGLTypes().tex);
+        TEX::uploadSubImage(rect.x, rect.y, rect.w, rect.h, pixels, GL_RGBA);
+    }
+
+    taintArea(rect);
+    p->onModified();
+}
+
 void Bitmap::saveToFile(const char *filename)
 {
     guardDisposed();
