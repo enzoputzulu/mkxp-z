@@ -214,11 +214,13 @@
     // "syncToRefreshrate": false,
 
 
-    // With "syncToRefreshrate": the frame rate, as a number
-    // of times the screen's refresh rate (1 to 8). Above 1,
-    // vsync is turned off and the engine holds this rate
-    // itself: inputs show a little sooner, for more work on
-    // the graphics card. Always 1 on Android.
+    // With "syncToRefreshrate": the highest frame rate, as a
+    // number of times the screen's refresh rate (1 to 8).
+    // Above 1, the engine holds this limit itself. With
+    // "vsync" on, the game still follows the screen and the
+    // limit only acts where vsync has no effect; with "vsync"
+    // off, the game runs at the limit. At 1, vsync alone
+    // sets the rate. Always 1 on Android.
     // (default: 1)
     //
     // "refreshrateMultiplier": 1,

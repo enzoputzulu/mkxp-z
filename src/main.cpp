@@ -695,7 +695,8 @@ int main(int argc, char *argv[]) {
     if (!conf.syncToRefreshrate)
       conf.refreshrateMultiplier = 1;
     if (conf.syncToRefreshrate)
-      Debug() << "Frame rate:" << conf.refreshrateMultiplier << "x the screen's" << mode.refresh_rate << "Hz";
+      Debug() << "Screen at" << mode.refresh_rate << "Hz, vsync" << (conf.vsync || conf.refreshrateMultiplier <= 1 ? "on" : "off")
+              << "and frame rate limit (times the screen's, 1: vsync alone)" << conf.refreshrateMultiplier;
 
     /* High-res mode: scaling factors chosen from the screen the window is on */
     if (conf.enableHires && conf.hiresAutoWidth > 0 && conf.hiresAutoHeight > 0) {
@@ -837,7 +838,7 @@ static SDL_GLContext initGL(SDL_Window *win, Config &conf,
 
   printGLInfo();
 
-  bool vsync = (conf.vsync || conf.syncToRefreshrate) && conf.refreshrateMultiplier <= 1;
+  bool vsync = conf.vsync || (conf.syncToRefreshrate && conf.refreshrateMultiplier <= 1);
   if (SDL_GL_SetSwapInterval(vsync ? 1 : 0) != 0)
     Debug() << "Could not turn vsync" << (vsync ? "on:" : "off:") << SDL_GetError();
 
