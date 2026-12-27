@@ -493,6 +493,13 @@ have_oss = false
 have_pipewire = false
 have_pulseaudio = false
 
+if host_system == 'android'
+    # The only audio output of the vendored OpenAL Soft on Android. It is a system library.
+    opensl = meson.get_compiler('c').find_library('OpenSLES', required: true)
+    meson.override_dependency('opensl', opensl)
+    global_dependencies += opensl
+endif
+
 openal = dependency('openal', allow_fallback: false, required: get_option('openal_system').disable_auto_if(default_system_disabled).enable_auto_if(default_system_enabled))
 if not openal.found()
     fmt = dependency('fmt', allow_fallback: false, required: get_option('fmt_system').disable_auto_if(default_system_disabled).enable_auto_if(default_system_enabled))

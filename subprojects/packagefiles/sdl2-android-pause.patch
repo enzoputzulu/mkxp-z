@@ -1,0 +1,20 @@
+Android: keep the window fullscreen when the app is paused
+
+SDL leaves fullscreen when a window is minimized. On Android that happens
+at every pause: the system bars are asked for, and the pause waits up to
+500 ms for a surface change that never comes, with the audio still playing.
+
+--- a/src/video/android/SDL_androidvideo.c
++++ b/src/video/android/SDL_androidvideo.c
+@@ -102,6 +102,11 @@
+ 
+     device->driverdata = data;
+ 
++    /* The window of an Android app is always fullscreen. Leaving fullscreen
++     * when the app is paused only shows the system bars and holds the pause
++     * back for half a second, waiting for a resize that never comes. */
++    device->quirk_flags = VIDEO_DEVICE_QUIRK_DISABLE_UNSET_FULLSCREEN_ON_MINIMIZE;
++
+     /* Set the function pointers */
+     device->VideoInit = Android_VideoInit;
+     device->VideoQuit = Android_VideoQuit;

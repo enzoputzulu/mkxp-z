@@ -48,6 +48,11 @@
 #include <direct.h>
 #endif
 
+#ifdef __ANDROID__
+#include <SDL_system.h>
+#include <jni.h>
+#endif
+
 struct SDLRWIoContext {
   SDL_RWops *ops;
   std::string filename;
@@ -295,8 +300,23 @@ static void throwPhysfsError(const char *desc) {
 }
 
 FileSystem::FileSystem(const char *argv0, bool allowSymlinks) {
+#ifdef __ANDROID__
+  /* On Android PhysFS does not take a program path: it expects the JNI
+   * environment of the calling thread and a Context, which it only uses
+   * during this call */
+  (void)argv0;
+  JNIEnv *jniEnv = (JNIEnv *)SDL_AndroidGetJNIEnv();
+  jobject activity = (jobject)SDL_AndroidGetActivity();
+  PHYSFS_AndroidInit androidInit = {jniEnv, activity};
+  int initResult = PHYSFS_init((const char *)&androidInit);
+  if (jniEnv && activity)
+    jniEnv->DeleteLocalRef(activity);
+  if (initResult == 0)
+    throwPhysfsError("Error initializing PhysFS");
+#else
   if (PHYSFS_init(argv0) == 0)
     throwPhysfsError("Error initializing PhysFS");
+#endif
 
   /* One error (=return 0) turns the whole product to 0 */
 

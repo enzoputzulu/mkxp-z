@@ -60,6 +60,8 @@
 #include <theoraplay.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <errno.h>
 #include <functional>
 #include <sys/time.h>
@@ -843,6 +845,8 @@ struct GraphicsPrivate {
     ScreenScene screen;
     RGSSThreadData *threadData;
     SDL_GLContext glCtx;
+    /* The SyncPoint::resumeCount at which glCtx was last made current */
+    int seenResumes = 0;
     
     int frameRate;
     int frameCount;
@@ -1160,17 +1164,55 @@ public:
     }
     
     void checkSyncLock() {
-        if (!threadData->syncPoint.mainSyncLocked())
-            return;
+        SyncPoint &syncPoint = threadData->syncPoint;
+        
+        if (!syncPoint.mainSyncLocked()) {
+            if (syncPoint.resumeCount() == seenResumes)
+                return;
+            
+            /* Halted and resumed since the last check, without this
+             * thread having slept in between (a long load, a wait for the
+             * event thread): the window has a new surface all the same */
+            bindContextAgain();
+            
+            /* Unless it has been halted again in the meantime */
+            if (!syncPoint.mainSyncLocked())
+                return;
+        }
         
         /* Releasing the GL context before sleeping and making it
          * current again on wakeup seems to avoid the context loss
          * when the app moves into the background on Android */
+        const std::chrono::steady_clock::time_point asleep = std::chrono::steady_clock::now();
+        
         SDL_GL_MakeCurrent(threadData->window, 0);
-        threadData->syncPoint.waitMainSync();
-        SDL_GL_MakeCurrent(threadData->window, glCtx);
+        syncPoint.waitMainSync();
+        bindContextAgain();
+        
+        /* The time spent asleep is not game time: System.uptime, and with
+         * it the play time and the timers of a game, stand still */
+        shState->skipRunTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - asleep).count());
         
         fpsLimiter.resetFrameAdjust();
+    }
+    
+    /* After a resume, the window has a new surface. A context that cannot
+     * be made current on it is lost, and nothing can be drawn anymore */
+    void bindContextAgain() {
+        seenResumes = threadData->syncPoint.resumeCount();
+        
+        /* SDL does nothing when asked for the context that is already current */
+        SDL_GL_MakeCurrent(threadData->window, 0);
+        
+        int tries = 0;
+        while (SDL_GL_MakeCurrent(threadData->window, glCtx) != 0) {
+            if (++tries == 20) {
+                Debug() << "The GL context was lost in the background:" << SDL_GetError();
+                std::_Exit(1);
+            }
+            SDL_Delay(100);
+        }
     }
     
     double averageFPS() {
@@ -1548,6 +1590,19 @@ void Graphics::resizeScreen(int width, int height) {
     
     glState.scissorBox.set(IntRect(0, 0, p->scRes.x, p->scRes.y));
     
+#ifdef __ANDROID__
+    /* The window of an Android app is its screen and is never resized: no
+     * size event will come to fit the new resolution into it */
+    if (p->integerScaleActive && p->findHighestIntegerScale())
+        p->rebuildIntegerScaleBuffer();
+    
+    p->recalculateScreenSize(p->threadData->config.fixedAspectRatio);
+    p->updateScreenResoRatio(p->threadData);
+    
+    SDL_Rect screen = {p->scOffset.x, p->scOffset.y, p->scSize.x, p->scSize.y};
+    p->threadData->ethread->notifyGameScreenChange(screen);
+#endif
+    
     shState->eThread().requestWindowResize(width, height);
 }
 
@@ -1783,9 +1838,23 @@ void Graphics::repaintWait(const AtomicFlag &exitCond, bool checkReset) {
         if (checkReset)
             shState->checkReset();
         
+        /* The app can be sent to the background while we wait: without
+         * this, the main thread would wait for us forever */
+        p->checkSyncLock();
+        
         FBO::clear();
         p->metaBlitBufferFlippedScaled(scaleIsSpecial);
+#ifdef __ANDROID__
+        /* Without a surface (the app is in the background and the main
+         * thread is busy, with a message box for instance), the swap
+         * fails at once and no longer paces this loop */
+        const Uint32 swapStart = SDL_GetTicks();
         SDL_GL_SwapWindow(p->threadData->window);
+        if (SDL_GetTicks() - swapStart < 2)
+            SDL_Delay(10);
+#else
+        SDL_GL_SwapWindow(p->threadData->window);
+#endif
         p->fpsLimiter.delay();
         
         p->threadData->ethread->notifyFrame();

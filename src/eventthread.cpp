@@ -85,6 +85,10 @@ initALCFunctions(ALCdevice *alcDev)
 #define HAVE_ALC_DEVICE_PAUSE alc.DevicePause
 
 uint8_t EventThread::keyStates[];
+#ifdef __ANDROID__
+uint8_t EventThread::keySeen[];
+uint8_t EventThread::keyLateRelease[];
+#endif
 EventThread::ControllerState EventThread::controllerState;
 EventThread::MouseState EventThread::mouseState;
 EventThread::TouchState EventThread::touchState;
@@ -209,6 +213,10 @@ void EventThread::process(RGSSThreadData &rtData)
     SDL_StopTextInput();
     
     textInputBuffer.clear();
+#ifdef __ANDROID__
+    /* The game asked for text input (Input.text_input = true) */
+    bool textInputWanted = false;
+#endif
 #ifndef __APPLE__
     SettingsMenu *sMenu = 0;
 #else
@@ -404,6 +412,13 @@ void EventThread::process(RGSSThreadData &rtData)
                     break;
                 }
                 
+#ifdef __ANDROID__
+                if (!event.key.repeat)
+                {
+                    keySeen[event.key.keysym.scancode] = false;
+                    keyLateRelease[event.key.keysym.scancode] = false;
+                }
+#endif
                 keyStates[event.key.keysym.scancode] = true;
                 break;
                 
@@ -418,6 +433,15 @@ void EventThread::process(RGSSThreadData &rtData)
                     break;
                 }
                 
+#ifdef __ANDROID__
+                /* Not seen pressed yet: keysSampled releases it */
+                if (keyStates[event.key.keysym.scancode] &&
+                    !keySeen[event.key.keysym.scancode])
+                {
+                    keyLateRelease[event.key.keysym.scancode] = true;
+                    break;
+                }
+#endif
                 keyStates[event.key.keysym.scancode] = false;
                 break;
                 
@@ -465,6 +489,13 @@ void EventThread::process(RGSSThreadData &rtData)
                 SDL_AtomicAdd(&verticalScrollDistance, event.wheel.y);
                 
             case SDL_FINGERDOWN :
+#ifdef __ANDROID__
+                /* Android's Back closes the soft keyboard, and SDL then
+                 * ends the text input without telling the game, which
+                 * still waits for text: a touch brings the keyboard back */
+                if (textInputWanted && !SDL_IsTextInputActive())
+                    SDL_StartTextInput();
+#endif
                 i = event.tfinger.fingerId;
                 touchState.fingers[i].down = true;
                 
@@ -512,6 +543,9 @@ void EventThread::process(RGSSThreadData &rtData)
                         break;
                         
                     case REQUEST_TEXTMODE :
+#ifdef __ANDROID__
+                        textInputWanted = event.user.code;
+#endif
                         if (event.user.code)
                         {
                             {
@@ -556,6 +590,10 @@ void EventThread::process(RGSSThreadData &rtData)
                         break;
                         
                     case REQUEST_SETTINGS :
+#ifdef __ANDROID__
+                        /* An Android app has one window */
+                        break;
+#endif
 #ifndef __APPLE__
                         if (!sMenu)
                         {
@@ -630,7 +668,7 @@ int EventThread::eventFilter(void *data, SDL_Event *event)
             if (HAVE_ALC_DEVICE_PAUSE)
                 alc.DevicePause(rtData.alcDev);
             
-            rtData.syncPoint.haltThreads();
+            rtData.syncPoint.haltThreads(rtData.rqTermAck);
             
             return 0;
             
@@ -684,6 +722,10 @@ void EventThread::cleanup()
 void EventThread::resetInputStates()
 {
     memset(&keyStates, 0, sizeof(keyStates));
+#ifdef __ANDROID__
+    memset(&keySeen, 0, sizeof(keySeen));
+    memset(&keyLateRelease, 0, sizeof(keyLateRelease));
+#endif
     memset(&controllerState, 0, sizeof(controllerState));
     memset(&mouseState.buttons, 0, sizeof(mouseState.buttons));
     memset(&touchState, 0, sizeof(touchState));
@@ -717,6 +759,12 @@ void EventThread::requestTerminate()
 
 void EventThread::requestFullscreenMode(bool mode)
 {
+#ifdef __ANDROID__
+    /* The game always fills the screen on Android: a request to leave
+     * fullscreen (Essentials makes one at each launch) is ignored */
+    if (!mode)
+        return;
+#endif
     if (mode == fullscreen)
         return;
     
@@ -728,6 +776,11 @@ void EventThread::requestFullscreenMode(bool mode)
 
 void EventThread::requestWindowResize(int width, int height)
 {
+#ifdef __ANDROID__
+    /* There is no window to resize, move or center on Android */
+    (void)width; (void)height;
+    return;
+#endif
     shState->rtData().rqWindowAdjust.set();
     SDL_Event event;
     event.type = usrIdStart + REQUEST_WINRESIZE;
@@ -738,6 +791,10 @@ void EventThread::requestWindowResize(int width, int height)
 
 void EventThread::requestWindowReposition(int x, int y)
 {
+#ifdef __ANDROID__
+    (void)x; (void)y;
+    return;
+#endif
     shState->rtData().rqWindowAdjust.set();
     SDL_Event event;
     event.type = usrIdStart + REQUEST_WINREPOSITION;
@@ -748,6 +805,9 @@ void EventThread::requestWindowReposition(int x, int y)
 
 void EventThread::requestWindowCenter()
 {
+#ifdef __ANDROID__
+    return;
+#endif
     shState->rtData().rqWindowAdjust.set();
     SDL_Event event;
     event.type = usrIdStart + REQUEST_WINCENTER;
@@ -865,85 +925,116 @@ void EventThread::lockText(bool lock)
     lock ? SDL_LockMutex(textInputLock) : SDL_UnlockMutex(textInputLock);
 }
 
-void SyncPoint::haltThreads()
+#ifdef __ANDROID__
+void EventThread::keysSampled()
 {
-    if (mainSync.locked)
-        return;
-    
-    /* Lock the reply sync first to avoid races */
-    reply.lock();
-    
-    /* Lock main sync and sleep until RGSS thread
-     * reports back */
-    mainSync.lock();
-    reply.waitForUnlock();
-    
-    /* Now that the RGSS thread is asleep, we can
-     * safely put the other threads to sleep as well
-     * without causing deadlocks */
-    secondSync.lock();
+    for (int i = 0; i < SDL_NUM_SCANCODES; ++i)
+    {
+        if (!keyStates[i])
+            continue;
+        
+        if (keyLateRelease[i])
+        {
+            keyStates[i] = false;
+            keyLateRelease[i] = false;
+        }
+        else
+        {
+            keySeen[i] = true;
+        }
+    }
+}
+#endif
+
+/* How long haltThreads waits for the RGSS thread to go to sleep. It runs
+ * inside SDL's event filter, and SDL holds a lock around the filter: until
+ * it returns, any thread that pushes an event waits for it. The RGSS thread
+ * is one of them (Graphics.resize_screen, a message box): were the wait
+ * unbounded, it would never get to sleep, and neither thread would move
+ * again. SDL itself gives the app half a second before the window loses
+ * its surface. */
+#define HALT_WAIT_MS 300
+
+SyncPoint::SyncPoint()
+: mut(SDL_CreateMutex()),
+  cond(SDL_CreateCond()),
+  rgssAsleep(false)
+{
+    SDL_AtomicSet(&resumes, 0);
 }
 
-void SyncPoint::resumeThreads()
-{
-    if (!mainSync.locked)
-        return;
-    
-    mainSync.unlock(false);
-    secondSync.unlock(true);
-}
-
-bool SyncPoint::mainSyncLocked()
-{
-    return mainSync.locked;
-}
-
-void SyncPoint::waitMainSync()
-{
-    reply.unlock(false);
-    mainSync.waitForUnlock();
-}
-
-void SyncPoint::passSecondarySync()
-{
-    if (!secondSync.locked)
-        return;
-    
-    secondSync.waitForUnlock();
-}
-
-SyncPoint::Util::Util()
-{
-    mut = SDL_CreateMutex();
-    cond = SDL_CreateCond();
-}
-
-SyncPoint::Util::~Util()
+SyncPoint::~SyncPoint()
 {
     SDL_DestroyCond(cond);
     SDL_DestroyMutex(mut);
 }
 
-void SyncPoint::Util::lock()
-{
-    locked.set();
-}
-
-void SyncPoint::Util::unlock(bool multi)
-{
-    locked.clear();
-    
-    if (multi)
-        SDL_CondBroadcast(cond);
-    else
-        SDL_CondSignal(cond);
-}
-
-void SyncPoint::Util::waitForUnlock()
+void SyncPoint::haltThreads(const AtomicFlag &rgssGone)
 {
     SDL_LockMutex(mut);
     
-    while (locked)
+    halted.set();
+    
+    /* Sleep until the RGSS thread reports that it is asleep, but not
+     * for long (HALT_WAIT_MS): busy without a sync point, or waiting
+     * for this very thread, it goes to sleep when it gets there. The
+     * other threads only go to sleep once it is (passSecondarySync):
+     * asleep before it, they could keep it from ever getting there.
+     * If the threads are resumed and halted again before the RGSS
+     * thread has woken up, it is still asleep and stays so */
+    const Uint32 start = SDL_GetTicks();
+    while (!rgssAsleep && !rgssGone && SDL_GetTicks() - start < HALT_WAIT_MS)
+        SDL_CondWaitTimeout(cond, mut, 20);
+    
+    SDL_UnlockMutex(mut);
+}
+
+void SyncPoint::resumeThreads()
+{
+    SDL_LockMutex(mut);
+    
+    if (halted)
+        SDL_AtomicAdd(&resumes, 1);
+    
+    halted.clear();
+    SDL_CondBroadcast(cond);
+    
+    SDL_UnlockMutex(mut);
+}
+
+bool SyncPoint::mainSyncLocked()
+{
+    return halted;
+}
+
+int SyncPoint::resumeCount()
+{
+    return SDL_AtomicGet(&resumes);
+}
+
+void SyncPoint::waitMainSync()
+{
+    SDL_LockMutex(mut);
+    
+    rgssAsleep = true;
+    SDL_CondBroadcast(cond);
+    
+    while (halted)
+        SDL_CondWait(cond, mut);
+    
+    rgssAsleep = false;
+    
+    SDL_UnlockMutex(mut);
+}
+
+void SyncPoint::passSecondarySync()
+{
+    if (!halted)
+        return;
+    
+    SDL_LockMutex(mut);
+    
+    while (halted && rgssAsleep)
         SDL_CondWait(cond, mut);
     
     SDL_UnlockMutex(mut);

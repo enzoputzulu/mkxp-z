@@ -30,6 +30,11 @@
 #include <assert.h>
 #include <string.h>
 #include <iostream>
+#include <string>
+
+#ifdef __ANDROID__
+#include <SDL_video.h>
+#endif
 
 #include "common.h.xxd"
 #include "sprite.frag.xxd"
@@ -144,11 +149,96 @@ void Shader::unbind()
 	glState.program.set(0);
 }
 
+#ifdef __ANDROID__
+/* Desktop OpenGL and ANGLE on Direct3D compute every float of a shader in 32
+ * bits, whatever its precision qualifier. The GPU of a phone can really use 16
+ * bits for mediump and fewer for lowp: texture coordinates then miss texels on
+ * large textures, and colours round differently. So that a game looks the same
+ * as on a PC, every lowp and mediump of a shader is compiled as highp, where
+ * the fragment stage has it (always the case from OpenGL ES 3.0). */
+static bool fragmentHighpSupported()
+{
+	static int supported = -1;
+
+	if (supported < 0)
+	{
+		typedef void (*PrecisionFormatFun)(GLenum, GLenum, GLint*, GLint*);
+		PrecisionFormatFun getPrecisionFormat = (PrecisionFormatFun)
+			SDL_GL_GetProcAddress("glGetShaderPrecisionFormat");
+
+		GLint range[2] = { 0, 0 };
+		GLint precision = 0;
+		if (getPrecisionFormat)
+			getPrecisionFormat(GL_FRAGMENT_SHADER, 0x8DF2 /* GL_HIGH_FLOAT */, range, &precision);
+		supported = (precision > 0) ? 1 : 0;
+	}
+
+	return supported == 1;
+}
+
+static std::string promotePrecision(const char *src, size_t size)
+{
+	std::string out;
+	out.reserve(size + 64);
+
+	size_t i = 0;
+	while (i < size)
+	{
+		char c = src[i];
+		bool ident = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		             (c >= '0' && c <= '9') || c == '_';
+
+		if (!ident)
+		{
+			out += c;
+			++i;
+			continue;
+		}
+
+		size_t j = i;
+		while (j < size)
+		{
+			char d = src[j];
+			if (!((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') ||
+			      (d >= '0' && d <= '9') || d == '_'))
+				break;
+			++j;
+		}
+
+		if ((j - i == 4 && !memcmp(src + i, "lowp", 4)) ||
+		    (j - i == 7 && !memcmp(src + i, "mediump", 7)))
+			out += "highp";
+		else
+			out.append(src + i, j - i);
+
+		i = j;
+	}
+
+	return out;
+}
+#endif
+
 static void setupShaderSource(GLuint shader, GLenum type,
                               const unsigned char *body, int bodySize)
 {
 	static const char glesDefine[] = "#define GLSLES\n";
 	static const char fragDefine[] = "#define FRAGMENT_SHADER\n";
+
+#ifdef __ANDROID__
+	if (gl.glsles && fragmentHighpSupported())
+	{
+		std::string source(glesDefine);
+		if (type == GL_FRAGMENT_SHADER)
+			source += fragDefine;
+		source += promotePrecision((const char*) mkxp_shader_common_h, mkxp_shader_common_h_len);
+		source += promotePrecision((const char*) body, bodySize);
+
+		const GLchar *src = source.c_str();
+		GLint srcSize = (GLint) source.size();
+		gl.ShaderSource(shader, 1, &src, &srcSize);
+		return;
+	}
+#endif
 
 	const GLchar *shaderSrc[4];
 	GLint shaderSrcSize[4];

@@ -72,6 +72,15 @@ public:
 	};
 
 	static uint8_t keyStates[SDL_NUM_SCANCODES];
+#ifdef __ANDROID__
+	/* A soft keyboard sends the press and the release of a key back to
+	 * back, and a tap on the touch controls can be shorter than a slow
+	 * frame: the release of a key is held back until the RGSS thread has
+	 * seen the key pressed (keysSampled, called by Input::update) */
+	static uint8_t keySeen[SDL_NUM_SCANCODES];
+	static uint8_t keyLateRelease[SDL_NUM_SCANCODES];
+	static void keysSampled();
+#endif
     static ControllerState controllerState;
 	static MouseState mouseState;
 	static TouchState touchState;
@@ -199,35 +208,40 @@ private:
 
 struct SyncPoint
 {
-	/* Used by eventFilter to control sleep/wakeup */
-	void haltThreads();
+	SyncPoint();
+	~SyncPoint();
+
+	/* Used by eventFilter to control sleep/wakeup. haltThreads returns
+	 * once the RGSS thread sleeps in waitMainSync, as soon as 'rgssGone'
+	 * is set (an RGSS thread that has ended never answers), or after a
+	 * short wait: the RGSS thread then goes to sleep when it gets to
+	 * its next sync point, unless the threads are resumed before */
+	void haltThreads(const AtomicFlag &rgssGone);
 	void resumeThreads();
 
 	/* Used by RGSS thread */
 	bool mainSyncLocked();
 	void waitMainSync();
 
+	/* How many halts have ended. The RGSS thread compares it with the
+	 * count it last saw: a halt may begin and end without it sleeping */
+	int resumeCount();
+
 	/* Used by secondary (audio) threads */
 	void passSecondarySync();
 
 private:
-	struct Util
-	{
-		Util();
-		~Util();
+	SDL_mutex *mut;
+	SDL_cond *cond;
 
-		void lock();
-		void unlock(bool multi);
-		void waitForUnlock();
+	/* The main thread wants the other threads asleep. Written with
+	 * 'mut' held, read without it by mainSyncLocked */
+	AtomicFlag halted;
 
-		AtomicFlag locked;
-		SDL_mutex *mut;
-		SDL_cond *cond;
-	};
+	/* The RGSS thread is inside waitMainSync (guarded by 'mut') */
+	bool rgssAsleep;
 
-	Util mainSync;
-	Util reply;
-	Util secondSync;
+	SDL_atomic_t resumes;
 };
 
 struct RGSSThreadData

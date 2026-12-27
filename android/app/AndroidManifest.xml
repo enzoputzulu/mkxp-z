@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Template: build_apk.py fills in the ${...} fields -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="${APP_ID}"
+    android:versionCode="${VERSION_CODE}"
+    android:versionName="${VERSION_NAME}">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+
+    <!--
+        extractNativeLibs: SDL opens libmain.so by its path, so it must be a real file.
+        enableOnBackInvokedCallback: GameActivity turns the Back gesture into a key, which needs the classic key event.
+        backup rules: the saves are backed up, the installed copy of the game is not.
+        hasFragileUserData: the uninstall dialog offers to keep the saves.
+        allowNativeHeapPointerTagging: Ruby and the engine have only run with plain pointers; Android would otherwise
+        put a tag in the top byte of every heap pointer on ARM64.
+    -->
+    <application
+        android:label="${LABEL}"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:debuggable="${DEBUGGABLE}"
+        android:extractNativeLibs="true"
+        android:enableOnBackInvokedCallback="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:hasFragileUserData="true"
+        android:allowNativeHeapPointerTagging="false"
+        android:isGame="true"
+        android:appCategory="game"
+        android:hasCode="true">
+
+        <!-- "standard" launch mode: a tap on the icon then brings back the running game as it is -->
+        <activity
+            android:name="org.mkxpz.app.LauncherActivity"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|colorMode|mcc|mnc">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            singleTask: SDL keeps its state in static fields and cannot have two activities at once.
+            process: the engine starts once per process, so its process ends with it, and the launcher's does not.
+        -->
+        <activity
+            android:name="org.mkxpz.app.GameActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":game"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustPan"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|colorMode|mcc|mnc" />
+    </application>
+</manifest>

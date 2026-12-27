@@ -3,6 +3,7 @@ import sys
 host_machine_system = sys.argv[1]
 library = sys.argv[2]
 
+host_machine_is_android = host_machine_system == 'android'
 host_machine_is_bsd = host_machine_system in ('dragonfly', 'freebsd', 'netbsd', 'openbsd')
 host_machine_is_darwin = host_machine_system == 'darwin'
 host_machine_is_linux = host_machine_system == 'linux'
@@ -17,7 +18,7 @@ def main() -> str:
         if host_machine_is_unix:
             return 'libdrm.so.2'
     if library == 'EGL':
-        if host_machine_is_bsd:
+        if host_machine_is_android or host_machine_is_bsd:
             return 'libEGL.so'
         if host_machine_is_darwin:
             return 'libEGL.dylib'
@@ -26,6 +27,8 @@ def main() -> str:
         if host_machine_is_windows:
             return 'libEGL.dll'
     if library == 'fluidsynth':
+        if host_machine_is_android:
+            return 'libfluidsynth.so'
         if host_machine_is_darwin:
             return 'libfluidsynth.3.dylib'
         if host_machine_is_unix:
