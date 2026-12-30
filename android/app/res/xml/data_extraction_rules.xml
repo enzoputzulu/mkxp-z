@@ -5,12 +5,16 @@
         <exclude domain="file" path="game" />
         <exclude domain="file" path="game.tmp" />
         <exclude domain="file" path="game.version" />
+        <exclude domain="file" path="pack" />
+        <exclude domain="file" path="pack.tmp" />
         <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="game" />
         <exclude domain="file" path="game.tmp" />
         <exclude domain="file" path="game.version" />
+        <exclude domain="file" path="pack" />
+        <exclude domain="file" path="pack.tmp" />
         <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

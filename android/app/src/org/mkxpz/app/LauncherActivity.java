@@ -1,6 +1,7 @@
 package org.mkxpz.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
@@ -14,6 +15,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -28,11 +31,16 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Installs the bundled game when needed, then hands over to GameActivity.
+ *
+ * When the game has a second file (see GamePack), it asks for it before the first start, and again when the app needs
+ * a newer one. The player can play without it, and comes back to it from the app's shortcut.
  *
  * It first offers the log of the game when the last run failed, or when the player asks for it
  * from the app's shortcut (a long press on its icon).
@@ -40,6 +48,8 @@ import java.util.Locale;
 public class LauncherActivity extends Activity {
     private static final String TAG = "mkxp-z";
     private static final String ACTION_LOG = "org.mkxpz.app.LOG";
+    private static final String ACTION_PACK = "org.mkxpz.app.PACK";
+    private static final int REQUEST_PACK = 1;
     private static final int BACKGROUND = 0xff101216;
     private static final int PROGRESS_STEPS = 1000;
     private static final long REFRESH_MS = 50;
@@ -51,30 +61,56 @@ public class LauncherActivity extends Activity {
     private static final class Installation extends Thread {
         private final Context context;
         private final String version;
-        private final GameInstaller installer;
+        /** The file that the player picked, or null for the game of the APK. */
+        private final Uri picked;
+        private final AtomicLong progress = new AtomicLong();
+        private final AtomicLong total = new AtomicLong();
         private volatile boolean finished;
         private volatile IOException error;
 
-        Installation(Context context, String version) {
+        Installation(Context context, String version, Uri picked) {
             super("install");
             this.context = context;
             this.version = version;
-            this.installer = new GameInstaller(context.getFilesDir());
+            this.picked = picked;
+        }
+
+        private void installGame() throws IOException {
+            GamePack.clean(context.getFilesDir()); // Its room may be needed
+            AssetFileDescriptor asset = context.getAssets().openFd(GameLocator.ZIP_ASSET);
+            try {
+                // The descriptor is the one of the whole APK, hence the offset
+                FileInputStream in = new FileInputStream(asset.getFileDescriptor());
+                new GameInstaller(context.getFilesDir(), progress, total)
+                        .install(in.getChannel(), asset.getStartOffset(), asset.getLength(), version);
+            } finally {
+                asset.close();
+            }
+        }
+
+        private void installPack() throws IOException {
+            ParcelFileDescriptor file = context.getContentResolver().openFileDescriptor(picked, "r");
+            if (file == null) {
+                throw new IOException("Cannot open " + picked);
+            }
+            try {
+                GamePack.of(context).install(new FileInputStream(file.getFileDescriptor()).getChannel(), progress, total);
+            } finally {
+                file.close();
+            }
         }
 
         @Override
         public void run() {
             long begin = System.nanoTime();
             try {
-                AssetFileDescriptor asset = context.getAssets().openFd(GameLocator.ZIP_ASSET);
-                try {
-                    // The descriptor is the one of the whole APK, hence the offset
-                    FileInputStream in = new FileInputStream(asset.getFileDescriptor());
-                    installer.install(in.getChannel(), asset.getStartOffset(), asset.getLength(), version);
-                } finally {
-                    asset.close();
+                if (picked == null) {
+                    installGame();
+                } else {
+                    installPack();
                 }
-                Log.i(TAG, "Game " + version + " installed in " + (System.nanoTime() - begin) / 1000000 + " ms");
+                Log.i(TAG, (picked == null ? "Game " + version : "Pack") + " installed in "
+                        + (System.nanoTime() - begin) / 1000000 + " ms");
             } catch (IOException e) {
                 Log.e(TAG, "Installation failed", e);
                 error = e;
@@ -110,6 +146,12 @@ public class LauncherActivity extends Activity {
     private GameLog.Failure failure;
     /** The screen of the log is up: the player decides what comes next. */
     private boolean logShown;
+    /** The player asked for the second file of the game. */
+    private boolean packAsked;
+    /** The screen of the second file is up. */
+    private boolean packShown;
+    /** The second file has just been installed: the download is of no use any more. */
+    private Uri packDownload;
     /** The report in the Downloads folder, written once per screen. */
     private Uri report;
     private String reportName;
@@ -121,7 +163,9 @@ public class LauncherActivity extends Activity {
         // Brought back from the list of recent apps, a task that the shortcut started carries its action again
         logAsked = ACTION_LOG.equals(getIntent().getAction())
                 && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
-        publishLogShortcut();
+        packAsked = ACTION_PACK.equals(getIntent().getAction())
+                && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+        publishShortcuts();
 
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -157,8 +201,8 @@ public class LauncherActivity extends Activity {
             return;
         }
         if (installation != null && !installation.finished) {
-            long total = installation.installer.total.get();
-            long progress = installation.installer.progress.get();
+            long total = installation.total.get();
+            long progress = installation.progress.get();
             showProgress(total == 0 ? 0 : (double) progress / total);
             handler.postDelayed(update, REFRESH_MS);
             return;
@@ -169,17 +213,30 @@ public class LauncherActivity extends Activity {
             showError(describe(error));
             return;
         }
+        if (installation != null && installation.picked != null) {
+            GamePack installed = GamePack.of(this);
+            packDownload = installed != null && installed.isComplete() ? installation.picked : null;
+            packAsked = true;
+        }
         installation = null;
 
         File game = GameLocator.find(this);
         if (game != null) {
-            if (logShown) {
+            if (logShown || packShown) {
                 return;
             }
             failure = GameLog.pendingFailure(this);
             if (failure != null || logAsked) {
                 showLog();
                 return;
+            }
+            GamePack pack = GameLocator.isBundled(this, game) ? GamePack.of(this) : null;
+            if (pack != null) {
+                if (packAsked || !pack.isComplete() && !pack.isDeclined() && testEnvironment() == null) {
+                    showPack(pack);
+                    return;
+                }
+                pack.link(game);
             }
             startGame(game);
             return;
@@ -192,38 +249,172 @@ public class LauncherActivity extends Activity {
                     + "\n\n" + (external == null ? "?" : external.getPath()));
             return;
         }
-        installation = new Installation(getApplicationContext(), version);
+        installation = new Installation(getApplicationContext(), version, null);
         installation.start();
         update();
+    }
+
+    private boolean isDebuggable() {
+        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    /** The environment variables of a test, which nobody watches: the game starts without a question. Or null. */
+    private String testEnvironment() {
+        return isDebuggable() ? getIntent().getStringExtra(GameActivity.EXTRA_ENV) : null;
     }
 
     private void startGame(File game) {
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra(GameActivity.EXTRA_GAME, game.getPath());
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            intent.putExtra(GameActivity.EXTRA_ENV, getIntent().getStringExtra(GameActivity.EXTRA_ENV));
+        if (isDebuggable()) {
+            intent.putExtra(GameActivity.EXTRA_ENV, testEnvironment());
             intent.putExtra(GameActivity.EXTRA_ARGS, getIntent().getStringExtra(GameActivity.EXTRA_ARGS));
         }
         startActivity(intent);
         finish();
     }
 
-    /** A long press on the app's icon then offers the log, whatever state the game is in. */
-    private void publishLogShortcut() {
+    /** A long press on the app's icon then offers the log and the second file, whatever state the game is in. */
+    private void publishShortcuts() {
         try {
             ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
             if (shortcuts == null) {
                 return;
             }
-            ShortcutInfo shortcut = new ShortcutInfo.Builder(this, "log")
-                    .setShortLabel(text("Journal du jeu", "Game log"))
-                    .setIcon(Icon.createWithResource(this, getApplicationInfo().icon))
-                    .setIntent(new Intent(ACTION_LOG, null, this, LauncherActivity.class))
-                    .build();
-            shortcuts.setDynamicShortcuts(Collections.singletonList(shortcut));
+            List<ShortcutInfo> list = new ArrayList<ShortcutInfo>();
+            list.add(shortcut("log", text("Journal du jeu", "Game log"), ACTION_LOG));
+            if (GamePack.of(this) != null) {
+                list.add(shortcut("pack", text("Second fichier", "Second file"), ACTION_PACK));
+            }
+            shortcuts.setDynamicShortcuts(list);
         } catch (RuntimeException e) {
-            Log.w(TAG, "No shortcut to the log", e);
+            Log.w(TAG, "No shortcuts", e);
         }
+    }
+
+    private ShortcutInfo shortcut(String id, String label, String action) {
+        return new ShortcutInfo.Builder(this, id)
+                .setShortLabel(label)
+                .setIcon(Icon.createWithResource(this, getApplicationInfo().icon))
+                .setIntent(new Intent(action, null, this, LauncherActivity.class))
+                .build();
+    }
+
+    private void showPack(GamePack pack) {
+        packShown = true;
+        createViews();
+        boolean complete = pack.isComplete();
+        String size = String.format(Locale.getDefault(), "%.1f ", pack.size / 1e9) + text("Go", "GB");
+        String text;
+        if (complete) {
+            text = text("Le second fichier du jeu est installé.", "The second file of the game is installed.");
+            if (packDownload != null) {
+                text += "\n\n" + text("Le fichier téléchargé ne sert plus : vous pouvez l’effacer.",
+                        "The downloaded file is of no use any more: you can delete it.");
+            }
+        } else if (isGameRunning()) {
+            text = text("Pour installer le second fichier, enregistrez la partie et quittez d’abord le jeu.",
+                    "To install the second file, save and leave the game first.");
+        } else {
+            text = (pack.isOutdated()
+                    ? text("Le second fichier du jeu a une nouvelle version :", "The second file of the game has a new version:")
+                    : text("Le jeu a un second fichier :", "The game has a second file:"))
+                    + "\n" + pack.name + " (" + size + ")\n\n"
+                    + text("Téléchargez-le au même endroit que l’application, puis choisissez-le ici. "
+                            + "Sans lui, le jeu marche, mais une partie de ses images manque.",
+                            "Download it from the same place as the app, then choose it here. "
+                            + "Without it the game works, but some of its images are missing.");
+        }
+        message.setText(text);
+        bar.setVisibility(View.GONE);
+        percent.setVisibility(View.GONE);
+        send.setText(packDownload != null ? text("Effacer le téléchargement", "Delete the download")
+                : complete ? text("Le réinstaller", "Install it again") : text("Choisir le fichier", "Choose the file"));
+        send.setVisibility(packDownload == null && isGameRunning() ? View.GONE : View.VISIBLE);
+        retry.setText(complete || isGameRunning() ? text("Lancer le jeu", "Start the game")
+                : text("Jouer sans", "Play without it"));
+        retry.setVisibility(View.VISIBLE);
+    }
+
+    private void closePack() {
+        GamePack pack = GamePack.of(this);
+        if (!pack.isComplete() && !isGameRunning()) {
+            pack.setDeclined(true);
+            final File storage = getFilesDir();
+            new Thread("clean") {
+                @Override
+                public void run() {
+                    GamePack.clean(storage);
+                }
+            }.start();
+        }
+        packAsked = false;
+        packShown = false;
+        packDownload = null;
+    }
+
+    /** The engine lists the files of the game when it starts: they must not change under it. */
+    private boolean isGameRunning() {
+        ActivityManager manager = getSystemService(ActivityManager.class);
+        List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
+        if (processes != null) {
+            for (ActivityManager.RunningAppProcessInfo process : processes) {
+                if (process.processName.endsWith(":game")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void choosePack() {
+        if (packDownload != null) {
+            deleteDownload();
+            return;
+        }
+        if (isGameRunning()) {
+            showPack(GamePack.of(this));
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*"); // Not every browser records that the download is a zip file
+        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                DocumentsContract.buildDocumentUri("com.android.providers.downloads.documents", "downloads"));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_PACK);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Cannot choose a file", e);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == REQUEST_PACK && result == RESULT_OK && data != null && data.getData() != null
+                && (installation == null || installation.finished)) {
+            packShown = false;
+            installation = new Installation(getApplicationContext(), null, data.getData());
+            installation.start(); // onResume comes next, and shows it
+        }
+    }
+
+    private void deleteDownload() {
+        boolean deleted = false;
+        try {
+            deleted = DocumentsContract.deleteDocument(getContentResolver(), packDownload);
+        } catch (IOException e) {
+            Log.w(TAG, "Cannot delete the download", e);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot delete the download", e);
+        }
+        message.setText(deleted
+                ? text("Le fichier téléchargé est effacé.", "The downloaded file is deleted.")
+                : text("Le fichier n’a pas pu être effacé d’ici. Il est dans le dossier Téléchargements.",
+                        "The file could not be deleted from here. It is in the Downloads folder."));
+        packDownload = null;
+        send.setVisibility(View.GONE);
     }
 
     private void showLog() {
@@ -249,6 +440,7 @@ public class LauncherActivity extends Activity {
         message.setText(text);
         bar.setVisibility(View.GONE);
         percent.setVisibility(View.GONE);
+        send.setText(text("Envoyer le journal", "Send the log"));
         send.setVisibility(exists ? View.VISIBLE : View.GONE);
         retry.setText(text("Lancer le jeu", "Start the game"));
         retry.setVisibility(View.VISIBLE);
@@ -297,6 +489,11 @@ public class LauncherActivity extends Activity {
             long megabytes = (((GameInstaller.NoSpaceException) error).missing >> 20) + 1;
             return text("Espace insuffisant. Libérez au moins " + megabytes + " Mo, puis réessayez.",
                     "Not enough space. Free at least " + megabytes + " MB, then try again.");
+        }
+        if (error instanceof GamePack.WrongFileException) {
+            GamePack pack = GamePack.of(this);
+            return text("Ce n’est pas le fichier attendu. Choisissez dans le dossier Téléchargements :",
+                    "This is not the expected file. In the Downloads folder, choose:") + "\n" + pack.name;
         }
         return text("L’installation du jeu a échoué.", "The game could not be installed.")
                 + "\n\n" + error.getMessage();
@@ -357,11 +554,14 @@ public class LauncherActivity extends Activity {
         buttons.setGravity(Gravity.CENTER);
 
         send = new Button(this);
-        send.setText(text("Envoyer le journal", "Send the log"));
         send.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                sendLog();
+                if (packShown) {
+                    choosePack();
+                } else {
+                    sendLog();
+                }
             }
         });
         LinearLayout.LayoutParams sendPlace = new LinearLayout.LayoutParams(
@@ -375,7 +575,11 @@ public class LauncherActivity extends Activity {
             public void onClick(View view) {
                 if (logShown) {
                     closeLog();
+                } else if (packShown) {
+                    closePack();
                 } else {
+                    // After a wrong file, back to the choice
+                    packAsked = packAsked || installation != null && installation.picked != null;
                     installation = null;
                 }
                 update();

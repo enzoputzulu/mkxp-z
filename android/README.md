@@ -51,11 +51,34 @@ with the SHA-256 digest of the certificate: two builds that must update each oth
    content changes (`assets/game.version` is a hash of it). During an update, there must be room for both copies; if there is not, the
    old one is deleted first.
 
-The saves are elsewhere in the private storage. The installer only ever touches `game`, `game.tmp` and `game.version` there. Android's
-backup covers the saves and leaves these three out.
+The saves are elsewhere in the private storage. The installer only ever touches `game`, `game.tmp` and `game.version` there, and
+`pack` and `pack.tmp` for the [second file](#a-second-file). Android's backup covers the saves and leaves these out.
 
 `*.exe`, `*.dll`, `*.bat`, `desktop.ini`, `Thumbs.db`, `.DS_Store` and `.git*` are left out of the APK. Add more with
 `--game-exclude`: a pattern matches a whole relative path (`Graphics/Drafts/*`) or any one file or folder name (`*.psd`).
+
+## A second file
+
+An APK must stay under 2 GB, and so must a file of a GitHub release. The folders that do not fit can go in a second file, which
+the player downloads next to the app:
+
+```sh
+python3 android/build_apk.py ... --game /path/to/game --pack-folders folders.txt --pack-name mygame-images --out mygame.apk
+```
+
+`folders.txt` has one folder of the game per line (`Graphics/Extras/Forest`). They are left out of the APK and written to
+`mygame-images-<digest>.zip`, next to it. The script fails if either file passes 2 GB.
+
+At its first start the app asks for this file. "Choose the file" opens Android's file picker, so the app still needs no permission;
+"Play without it" starts the game, which must then cope with the missing folders. The app asks once per file. A long press on its
+icon ("Second file") brings the screen back, but not while the game runs: the engine lists its files when it starts. Once the file
+is installed, the app offers to delete the download. A debuggable app that is given environment variables does not ask.
+
+The folders are kept in `pack/` in the private storage, outside of `game/`, so an update of the game does not lose them. Before each
+start, `GamePack.java` puts symbolic links to them in `game/`. The APK lists the folders it does without, each with a digest
+(`assets/pack.list`), and the zip file starts with the same list: after an update, the app asks for the new file only if one of these
+folders is new or has changed. Until then the game plays with the older ones. The zip file must be stored, not compressed, and can
+only hold files of the folders in its list.
 
 ## Controls
 
@@ -117,6 +140,6 @@ adb logcat -s mkxp-z SDL
 
 - SDL is built without hidapi, haptics, sensors, audio and locale support. `app/src/org/libsdl/app/HIDDeviceManager.java` stands in for
   SDL's class of the same name. Gamepads work through Android's own input events; those that Android itself does not support do not.
-- The game and the APK must each stay under 2 GB.
+- The game in the APK, the APK and the second file must each stay under 2 GB.
 - No audio focus: the game's sound plays over another app's, and goes on from the speaker when headphones are unplugged.
 - The engine runs in its own process (`:game`), which is killed when the game ends: Ruby can only start once per process.

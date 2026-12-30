@@ -50,6 +50,7 @@
 
 #ifdef __ANDROID__
 #include <SDL_system.h>
+#include <dirent.h>
 #include <jni.h>
 #endif
 
@@ -436,6 +437,26 @@ static PHYSFS_EnumerateCallbackResult cacheEnumCB(void *d, const char *origdir,
 
   PHYSFS_Stat stat;
   PHYSFS_stat(fullPath, &stat);
+
+#ifdef __ANDROID__
+  /* PhysFS opens a file behind a link to a folder, but does not list the
+   * folder: the system does. The folders of a game's second file are such
+   * links (GamePack.java). Only on Android: elsewhere, a link in the game
+   * folder may lead to a whole disk */
+  if (stat.filetype == PHYSFS_FILETYPE_SYMLINK) {
+    const char *root = PHYSFS_getRealDir(fullPath);
+    DIR *linked = root ? opendir((std::string(root) + "/" + fullPath).c_str()) : 0;
+    if (linked) {
+      data.fileLists.push(&data.p->fileLists[lowerCase]);
+      while (struct dirent *entry = readdir(linked))
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+          cacheEnumCB(d, fullPath, entry->d_name);
+      data.fileLists.pop();
+      closedir(linked);
+      return PHYSFS_ENUM_OK;
+    }
+  }
+#endif
 
   if (stat.filetype == PHYSFS_FILETYPE_DIRECTORY) {
     /* Create a new list for this directory */

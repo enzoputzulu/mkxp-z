@@ -240,28 +240,11 @@ def archive_entries(archive, excluded):
             for info in archive.infolist() if not excluded(info.filename)]
 
 
-def pack_game(args, work):
-    """Write the assets game.zip, game.version and game.size. Return their paths by name."""
-    excluded = Excluder(DEFAULT_EXCLUDES + args.game_exclude)
-    archive = None
-    if args.game:
-        entries = folder_entries(args.game, excluded)
-    else:
-        archive = zipfile.ZipFile(args.game_zip)
-        entries = archive_entries(archive, excluded)
-    entries.sort(key=lambda entry: entry[0].encode('utf-8'))
-    if not any(name in ('mkxp.json', 'Game.ini') for name, _, _ in entries):
-        fail('%s has neither mkxp.json nor Game.ini at its top' % (args.game or args.game_zip))
-    if len(entries) > ZIP_MAX_ENTRIES:
-        fail('the game has %d files, more than %d' % (len(entries), ZIP_MAX_ENTRIES))
-    size = sum(entry[1] for entry in entries)
-    say('game: %d files, %.1f MB' % (sum(1 for entry in entries if entry[2]), size / 1e6))
-    if size > ZIP_MAX_SIZE * 0.95:
-        fail('the game is too large for an APK (2 GB)')
-
-    digest = hashlib.sha256()
-    game_zip = os.path.join(work, 'game.zip')
-    with zipfile.ZipFile(game_zip, 'w') as target_zip:
+def write_zip(path, entries, digest, first=()):
+    """Write entries (see folder_entries) to a zip file, uncompressed, after the (name, text) pairs of first."""
+    with zipfile.ZipFile(path, 'w') as target_zip:
+        for name, text in first:
+            target_zip.writestr(zip_info(name), text.encode('utf-8'))
         for name, file_size, open_source in entries:
             digest.update(struct.pack('<Q', len(name.encode('utf-8'))) + name.encode('utf-8'))
             digest.update(struct.pack('<Q', file_size))
@@ -281,6 +264,84 @@ def pack_game(args, work):
                     written += len(block)
             if written != file_size:
                 fail('%s changed while it was read' % name)
+
+
+def write_pack(args, entries, work):
+    """Move the folders of --pack-folders out of the game, to a zip file that the player downloads next to the APK
+    (GamePack.java). Return the entries that stay in the game, and the assets that describe the pack."""
+    with open(args.pack_folders, encoding='utf-8') as file:
+        folders = {line.strip().strip('/') for line in file if line.strip()}
+    content = {}
+    kept = []
+    for entry in entries:
+        parts = entry[0].split('/')
+        folder = next((path for path in ('/'.join(parts[:i]) for i in range(1, len(parts))) if path in folders), None)
+        if folder is None:
+            kept.append(entry)
+        else:
+            content.setdefault(folder, []).append(entry)
+    if folders - set(content):
+        fail('--pack-folders: no file in %s' % ', '.join(sorted(folders - set(content))[:5]))
+    if not content:
+        return kept, {}
+
+    # One digest per folder: the app knows which ones a pack that is already on the phone still has right
+    lines = []
+    for folder in sorted(content):
+        digest = hashlib.sha256()
+        for name, file_size, open_source in content[folder]:
+            digest.update(struct.pack('<Q', len(name.encode('utf-8'))) + name.encode('utf-8'))
+            digest.update(struct.pack('<Q', file_size))
+            if open_source:
+                with open_source() as source:
+                    for block in iter(lambda: source.read(COPY_SIZE), b''):
+                        digest.update(block)
+        lines.append('%s %s\n' % (digest.hexdigest()[:16], folder))
+    listing = ''.join(lines)
+    packed = [entry for folder in sorted(content) for entry in content[folder]]
+    size = sum(entry[1] for entry in packed)
+    name = '%s-%s.zip' % (args.pack_name, hashlib.sha256(listing.encode('utf-8')).hexdigest()[:8])
+    say('pack: %d folders, %d files, %.1f MB' % (len(content), len(packed), size / 1e6))
+    if len(packed) > ZIP_MAX_ENTRIES or size > ZIP_MAX_SIZE * 0.98:
+        fail('the pack is too large (2 GB, %d files)' % ZIP_MAX_ENTRIES)
+    path = os.path.join(os.path.dirname(os.path.abspath(args.out)), name)
+    write_zip(path + '.tmp', packed, hashlib.sha256(), [('pack.list', listing)])
+    if os.path.getsize(path + '.tmp') > ZIP_MAX_SIZE:
+        fail('the pack is larger than 2 GB')
+    os.replace(path + '.tmp', path)
+    say('%s: %.1f MB' % (path, os.path.getsize(path) / 1e6))
+
+    assets = {}
+    for asset, text in (('pack.list', listing), ('pack.name', name + '\n'), ('pack.size', '%d\n' % os.path.getsize(path))):
+        assets['assets/' + asset] = os.path.join(work, asset)
+        with open(assets['assets/' + asset], 'w', encoding='utf-8') as file:
+            file.write(text)
+    return kept, assets
+
+
+def pack_game(args, work):
+    """Write the assets game.zip, game.version and game.size. Return their paths by name."""
+    excluded = Excluder(DEFAULT_EXCLUDES + args.game_exclude)
+    archive = None
+    if args.game:
+        entries = folder_entries(args.game, excluded)
+    else:
+        archive = zipfile.ZipFile(args.game_zip)
+        entries = archive_entries(archive, excluded)
+    entries.sort(key=lambda entry: entry[0].encode('utf-8'))
+    if not any(name in ('mkxp.json', 'Game.ini') for name, _, _ in entries):
+        fail('%s has neither mkxp.json nor Game.ini at its top' % (args.game or args.game_zip))
+    entries, pack_assets = write_pack(args, entries, work) if args.pack_folders else (entries, {})
+    if len(entries) > ZIP_MAX_ENTRIES:
+        fail('the game has %d files, more than %d' % (len(entries), ZIP_MAX_ENTRIES))
+    size = sum(entry[1] for entry in entries)
+    say('game: %d files, %.1f MB' % (sum(1 for entry in entries if entry[2]), size / 1e6))
+    if size > ZIP_MAX_SIZE * 0.95:
+        fail('the game is too large for an APK (2 GB)')
+
+    digest = hashlib.sha256()
+    game_zip = os.path.join(work, 'game.zip')
+    write_zip(game_zip, entries, digest)
     if archive:
         archive.close()
 
@@ -292,6 +353,7 @@ def pack_game(args, work):
         with open(path, 'w', encoding='ascii') as file:
             file.write(content + '\n')
         assets['assets/' + name] = path
+    assets.update(pack_assets)
     return assets
 
 
@@ -333,6 +395,10 @@ def parse_arguments():
     game.add_argument('--game-zip', metavar='ZIP', help='the same, already in a zip file')
     parser.add_argument('--game-exclude', action='append', default=[], metavar='PATTERN',
                         help='file or folder to leave out of the game, as well as ' + ' '.join(DEFAULT_EXCLUDES))
+    parser.add_argument('--pack-folders', metavar='FILE',
+                        help='list of folders of the game, one per line, to leave out of the APK and put in a second '
+                             'file that the player downloads: <pack name>-<digest>.zip, next to the APK')
+    parser.add_argument('--pack-name', default='game-pack', help='start of the name of this file (default: %(default)s)')
     parser.add_argument('--debuggable', action='store_true',
                         help='allow a debugger, adb run-as, and the "env" and "args" extras')
     parser.add_argument('--strip', action='store_true', help='remove the symbols of the libraries (on a copy)')
@@ -365,12 +431,16 @@ def parse_arguments():
     if (args.game or args.game_zip) and not args.keystore and not args.allow_debug_key:
         parser.error('an APK with a game needs --keystore: Android only updates an app with an APK signed by the '
                      'same key, and uninstalling it deletes the saves (--allow-debug-key for a throwaway build)')
+    if args.pack_folders and not (args.game or args.game_zip):
+        parser.error('--pack-folders needs a game')
+    if not re.fullmatch(r'[\w.-]+', args.pack_name, re.A):
+        parser.error('--pack-name: letters, digits, ".", "_" and "-" only')
     if not args.sdl_java:
         found = sorted(glob.glob(os.path.join(REPOSITORY, 'subprojects', 'SDL2-*', 'android-project', 'app', 'src', 'main', 'java')))
         if len(found) != 1:
             parser.error("found %d copies of SDL's Java sources in subprojects/: run meson setup first, or pass --sdl-java" % len(found))
         args.sdl_java = found[0]
-    for path in [args.icon, args.keystore, args.game_zip] + list(libraries.values()):
+    for path in [args.icon, args.keystore, args.game_zip, args.pack_folders] + list(libraries.values()):
         if path and not os.path.isfile(path):
             fail('no file %s' % path)
     if args.game and not os.path.isdir(args.game):

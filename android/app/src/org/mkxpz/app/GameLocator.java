@@ -29,6 +29,11 @@ final class GameLocator {
         }
     }
 
+    /** Whether this folder is the game of the APK, and not the one of a developer. */
+    static boolean isBundled(Context context, File game) {
+        return game.equals(new File(context.getFilesDir(), GameInstaller.GAME));
+    }
+
     /** The folder of the game when it is ready to be played, else null. */
     static File find(Context context) {
         File external = externalFolder(context);

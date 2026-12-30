@@ -92,6 +92,26 @@ final class StoredZip {
         }
     }
 
+    List<String> names() {
+        List<String> names = new ArrayList<String>();
+        for (Entry entry : entries) {
+            names.add(entry.name);
+        }
+        return names;
+    }
+
+    /** The content of a short text file, or null when there is none of this name. */
+    String readText(String name) throws IOException {
+        for (Entry entry : entries) {
+            if (entry.name.equals(name) && entry.size < BUFFER_SIZE) {
+                ByteBuffer header = read(entry.header, LOCAL_SIZE);
+                ByteBuffer text = read(entry.header + LOCAL_SIZE + u16(header, 26) + u16(header, 28), (int) entry.size);
+                return new String(text.array(), StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
     /** Size of all the files once extracted. */
     long contentSize() {
         return contentSize;
@@ -176,6 +196,19 @@ final class StoredZip {
         }
     }
 
+    /** Reads everything and writes nothing. Throws when an entry is damaged. The work is that of an extraction. */
+    void check(AtomicLong progress) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocateDirect(BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        for (Entry entry : entries) {
+            if (entry.name.endsWith("/")) {
+                progress.addAndGet(FILE_COST);
+            } else {
+                extract(entry, null, buffer, progress);
+            }
+        }
+    }
+
+    /** Extracts one file, or only checks it when there is no file to write. */
     private void extract(Entry entry, File file, ByteBuffer buffer, AtomicLong progress) throws IOException {
         fill(buffer, entry.header, LOCAL_SIZE);
         if (buffer.getInt(0) != LOCAL_SIGNATURE) {
@@ -184,15 +217,15 @@ final class StoredZip {
         long position = entry.header + LOCAL_SIZE + u16(buffer, 26) + u16(buffer, 28);
         long left = entry.size;
         CRC32 crc = new CRC32();
-        FileOutputStream stream = new FileOutputStream(file);
+        FileOutputStream stream = file == null ? null : new FileOutputStream(file);
         try {
-            FileChannel out = stream.getChannel();
+            FileChannel out = stream == null ? null : stream.getChannel();
             while (left > 0) {
                 int size = (int) Math.min(left, BUFFER_SIZE);
                 fill(buffer, position, size);
                 crc.update(buffer);
                 ((Buffer) buffer).rewind();
-                while (buffer.hasRemaining()) {
+                while (out != null && buffer.hasRemaining()) {
                     out.write(buffer);
                 }
                 position += size;
@@ -200,7 +233,9 @@ final class StoredZip {
                 progress.addAndGet(size);
             }
         } finally {
-            stream.close();
+            if (stream != null) {
+                stream.close();
+            }
         }
         if (crc.getValue() != entry.crc) {
             throw new IOException("Damaged zip entry: " + entry.name);
